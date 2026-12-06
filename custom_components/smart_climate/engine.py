@@ -1,0 +1,998 @@
+"""Pure, Home-Assistant-independent climate optimization engine.
+
+Implements a deterministic priority state machine with hysteresis and
+anti-short-cycling protection across ducted/zoned, single-zone, and
+multi-split HVAC architectures.
+"""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from datetime import datetime, time, timedelta
+
+from .const import EnergyTier, HvacTopology, StrategyMode
+from .models import (
+    ClimateConfig,
+    ClimateDecision,
+    ClimateSnapshot,
+    EngineState,
+    ZoneCommand,
+    ZoneReading,
+)
+
+COMPRESSOR_MODES: frozenset[str] = frozenset({"cool", "heat", "dry", "heat_cool"})
+TIMED_WINDOW_STRATEGIES: frozenset[StrategyMode] = frozenset(
+    {
+        StrategyMode.FREE_PERIOD_PRECOOL,
+        StrategyMode.FREE_PERIOD_PREHEAT,
+        StrategyMode.OVERNIGHT_HEAT,
+        StrategyMode.MORNING_WARMUP,
+    }
+)
+
+
+def in_time_window(current: time, start: time, end: time) -> bool:
+    """Return True if current time falls within [start, end), supporting midnight wrap."""
+    if start == end:
+        return True
+    if start < end:
+        return start <= current < end
+    if end == time(0, 0):
+        return current >= start
+    return current >= start or current < end
+
+
+class SmartClimateEngine:
+    """Stateful decision engine for energy-efficient HVAC control."""
+
+    def __init__(self, config: ClimateConfig, state: EngineState | None = None) -> None:
+        self.config = config
+        self.state = state if state is not None else EngineState()
+
+    def update_config(self, config: ClimateConfig) -> None:
+        """Replace runtime configuration without losing hysteresis state."""
+        self.config = config
+
+    def set_override(self, until: datetime | None) -> None:
+        """Pause automated decisions until the given timestamp (or clear if None)."""
+        self.state.override_until = until
+
+    def evaluate(self, snapshot: ClimateSnapshot) -> ClimateDecision:
+        """Evaluate current telemetry and return the optimal HVAC decision."""
+        now = snapshot.now
+        now_t = now.time()
+        cfg = self.config
+        st = self.state
+
+        # 1. Daily alert latch reset (07:00) & overnight cold-room check (00:00-06:00)
+        self._update_cold_alert(snapshot)
+        cold_alert_active = st.cold_alert_latched and in_time_window(now_t, time(0, 0), time(6, 0))
+
+        # 2. Time windows & energy state
+        free_active = cfg.enable_free_period and in_time_window(
+            now_t, cfg.free_period_start, cfg.free_period_end
+        )
+        peak_active = in_time_window(now_t, cfg.peak_start, cfg.peak_end)
+        overnight_active = in_time_window(now_t, cfg.overnight_start, cfg.overnight_end)
+        night_quiet = in_time_window(now_t, time(0, 0), time(6, 0))
+
+        solar_surplus = self._update_solar_surplus(snapshot.pv_power_kw) if cfg.has_solar else False
+        energy_tier = self._classify_energy_tier(
+            free_active=free_active,
+            solar_surplus=solar_surplus,
+            peak_active=peak_active,
+            overnight_active=overnight_active,
+            battery_soc=snapshot.battery_soc_pct,
+        )
+        ideal_temp = self._calculate_ideal_temp(
+            free_active=free_active,
+            solar_surplus=solar_surplus,
+            peak_active=peak_active,
+            forecast_max=snapshot.forecast_max_temp_c,
+        )
+
+        # Aggregate room temperatures across zones, room sensors, and single-zone main thermostat
+        bedroom_temps = self._collect_temps(snapshot, role="bedroom")
+        living_temps = self._collect_temps(snapshot, role="living")
+        all_indoor_temps = list(bedroom_temps) + list(living_temps)
+        if snapshot.main_current_temp_c is not None:
+            all_indoor_temps.append(snapshot.main_current_temp_c)
+
+        max_indoor = max(all_indoor_temps) if all_indoor_temps else None
+        max_bedroom = max(bedroom_temps) if bedroom_temps else max_indoor
+        min_bedroom = min(bedroom_temps) if bedroom_temps else (
+            min(all_indoor_temps) if all_indoor_temps else None
+        )
+        min_living = min(living_temps) if living_temps else None
+
+        # Economizer availability (for diagnostics & Priority 6)
+        min_vent_temp = cfg.min_vent_temp_night_c if night_quiet else cfg.min_vent_temp_day_c
+        economizer_available = self._is_economizer_available(
+            max_indoor=max_indoor,
+            outdoor_temp=snapshot.outdoor_temp_c,
+            min_vent_temp=min_vent_temp,
+        )
+
+        # Track sustained high grid import / consumption during peak hours
+        high_usage_tripped, effective_import_kw = self._update_high_usage_guard(
+            snapshot=snapshot,
+            peak_active=peak_active,
+        )
+
+        base_flags: dict[str, object] = {
+            "energy_tier": energy_tier,
+            "ideal_temp_c": ideal_temp,
+            "free_period_active": free_active,
+            "solar_surplus_active": solar_surplus,
+            "economizer_available": economizer_available,
+            "high_usage_guard_active": high_usage_tripped,
+            "cold_room_alert": cold_alert_active,
+        }
+        diag = {
+            "hvac_topology": cfg.hvac_topology.value,
+            "pv_power_kw": snapshot.pv_power_kw,
+            "battery_soc_pct": snapshot.battery_soc_pct,
+            "effective_import_kw": effective_import_kw,
+            "outdoor_temp_c": snapshot.outdoor_temp_c,
+            "forecast_max_temp_c": snapshot.forecast_max_temp_c,
+            "max_indoor_temp_c": max_indoor,
+            "max_bedroom_temp_c": max_bedroom,
+            "min_bedroom_temp_c": min_bedroom,
+            "min_living_temp_c": min_living,
+            "max_co2_ppm": max(snapshot.co2_readings_ppm) if snapshot.co2_readings_ppm else None,
+            "max_humidity_pct": (
+                max(snapshot.humidity_readings_pct) if snapshot.humidity_readings_pct else None
+            ),
+        }
+
+        # 3. Respect temporary manual override
+        if st.override_until is not None:
+            if now < st.override_until:
+                return ClimateDecision(
+                    strategy=StrategyMode.MANUAL_OVERRIDE,
+                    recommended_hvac_mode=snapshot.main_hvac_mode or "off",
+                    recommended_fan_mode=snapshot.main_fan_mode,
+                    effective_target_temp_c=None,
+                    reason=f"Manual override active until {st.override_until.strftime('%H:%M')}",
+                    diagnostics=diag,
+                    **base_flags,
+                )
+            st.override_until = None
+
+        # 4. Priority 1: High Grid Import / Consumption Shutoff during Peak
+        if high_usage_tripped:
+            decision = ClimateDecision(
+                strategy=StrategyMode.HIGH_USAGE_SHUTOFF,
+                recommended_hvac_mode="off",
+                recommended_fan_mode=None,
+                effective_target_temp_c=None,
+                zone_commands=self._all_zones_off(snapshot.zones),
+                damper_min_pct=0,
+                reason=(
+                    f"Sustained high peak usage ({effective_import_kw:.1f} kW > "
+                    f"{cfg.high_usage_limit_kw:.1f} kW for {cfg.high_usage_duration_min} min); "
+                    "shutting HVAC off"
+                ),
+                diagnostics=diag,
+                **base_flags,
+            )
+            return self._finalize(decision, now, bypass_cycle_guard=True)
+
+        # 5. Priority 2: Free Energy Period Thermal Banking
+        if free_active:
+            free_decision = self._evaluate_free_period(
+                snapshot=snapshot,
+                base_flags=base_flags,
+                diag=diag,
+            )
+            if free_decision is not None:
+                return self._finalize(free_decision, now, bypass_cycle_guard=True)
+
+        # 6. Priority 3: Solar Surplus Cooling / Pre-Heating (non-peak, non-overnight)
+        if solar_surplus and not peak_active and not overnight_active:
+            solar_decision = self._evaluate_solar_surplus(
+                snapshot=snapshot,
+                ideal_temp=ideal_temp,
+                max_indoor=max_indoor,
+                base_flags=base_flags,
+                diag=diag,
+            )
+            if solar_decision is not None:
+                return self._finalize(solar_decision, now)
+
+        # 7. Priority 4: Peak-Hour Battery/Grid-Aware Cooling
+        peak_blocked_reason: str | None = None
+        if peak_active:
+            peak_decision, peak_blocked_reason = self._evaluate_peak_cooling(
+                snapshot=snapshot,
+                ideal_temp=ideal_temp,
+                max_indoor=max_indoor,
+                solar_surplus=solar_surplus,
+                base_flags=base_flags,
+                diag=diag,
+            )
+            if peak_decision is not None:
+                return self._finalize(peak_decision, now)
+
+        # 8. Priority 5: Overnight Stepped/Flat Heating & 5 AM Living Warm-Up
+        if overnight_active and cfg.enable_overnight_heating:
+            heat_decision = self._evaluate_overnight_heating(
+                snapshot=snapshot,
+                min_bedroom=min_bedroom,
+                min_living=min_living,
+                base_flags=base_flags,
+                diag=diag,
+            )
+            if heat_decision is not None:
+                return self._finalize(heat_decision, now)
+
+        # 9. Priority 6: Free-Cooling Economizer, Dehumidification (dry), & Air Quality Vent
+        aq_decision = self._evaluate_economizer_and_air_quality(
+            snapshot=snapshot,
+            max_indoor=max_indoor,
+            max_bedroom=max_bedroom,
+            min_vent_temp=min_vent_temp,
+            night_quiet=night_quiet,
+            peak_active=peak_active,
+            economizer_available=economizer_available,
+            base_flags=base_flags,
+            diag=diag,
+        )
+        if aq_decision is not None:
+            return self._finalize(aq_decision, now)
+
+        # 10. Default Idle / Peak Protection
+        if peak_blocked_reason is not None and max_bedroom is not None and max_bedroom > ideal_temp:
+            strategy = (
+                StrategyMode.PEAK_BATTERY_PROTECT
+                if cfg.has_battery
+                else StrategyMode.PEAK_GRID_PROTECT
+            )
+            decision = ClimateDecision(
+                strategy=strategy,
+                recommended_hvac_mode="off",
+                recommended_fan_mode=None,
+                effective_target_temp_c=ideal_temp,
+                zone_commands=self._all_zones_off(snapshot.zones),
+                damper_min_pct=0,
+                reason=peak_blocked_reason,
+                diagnostics=diag,
+                **base_flags,
+            )
+        else:
+            decision = ClimateDecision(
+                strategy=StrategyMode.IDLE,
+                recommended_hvac_mode="off",
+                recommended_fan_mode=None,
+                effective_target_temp_c=None,
+                zone_commands=(
+                    self._all_zones_off(snapshot.zones)
+                    if cfg.hvac_topology == HvacTopology.MULTI_SPLIT
+                    else ()
+                ),
+                damper_min_pct=0,
+                reason="Indoor comfort and air quality within targets; HVAC idle",
+                diagnostics=diag,
+                **base_flags,
+            )
+
+        exiting_timed_window = st.last_strategy in TIMED_WINDOW_STRATEGIES
+        return self._finalize(decision, now, bypass_cycle_guard=exiting_timed_window)
+
+    # ------------------------------------------------------------------
+    # Sub-evaluators
+    # ------------------------------------------------------------------
+
+    def _evaluate_free_period(
+        self,
+        snapshot: ClimateSnapshot,
+        base_flags: dict[str, object],
+        diag: dict[str, object],
+    ) -> ClimateDecision | None:
+        cfg = self.config
+        forecast = snapshot.forecast_max_temp_c
+        if forecast is None:
+            return None
+
+        if forecast > cfg.free_cool_forecast_threshold_c:
+            zone_cmds: list[ZoneCommand] = []
+            for z in snapshot.zones:
+                if z.role == "bedroom" or cfg.precool_living_in_free:
+                    zone_cmds.append(
+                        ZoneCommand(
+                            z.entity_id,
+                            self._resolve_zone_mode(z, "cool"),
+                            cfg.free_cool_target_c,
+                            fan_mode="auto" if cfg.hvac_topology == HvacTopology.MULTI_SPLIT else None,
+                        )
+                    )
+                else:
+                    zone_cmds.append(ZoneCommand(z.entity_id, "off", None))
+            return ClimateDecision(
+                strategy=StrategyMode.FREE_PERIOD_PRECOOL,
+                recommended_hvac_mode="cool",
+                recommended_fan_mode="auto",
+                effective_target_temp_c=cfg.free_cool_target_c,
+                zone_commands=tuple(zone_cmds),
+                reason=(
+                    f"Free energy thermal banking: forecast max {forecast:.1f}°C > "
+                    f"{cfg.free_cool_forecast_threshold_c:.1f}°C; pre-cooling to "
+                    f"{cfg.free_cool_target_c:.1f}°C"
+                ),
+                diagnostics=diag,
+                **base_flags,
+            )
+
+        if forecast < cfg.free_heat_forecast_threshold_c:
+            zone_cmds = [
+                ZoneCommand(
+                    z.entity_id,
+                    self._resolve_zone_mode(z, "heat"),
+                    cfg.free_heat_target_c,
+                    fan_mode="auto" if cfg.hvac_topology == HvacTopology.MULTI_SPLIT else None,
+                )
+                for z in snapshot.zones
+            ]
+            return ClimateDecision(
+                strategy=StrategyMode.FREE_PERIOD_PREHEAT,
+                recommended_hvac_mode="heat",
+                recommended_fan_mode="auto",
+                effective_target_temp_c=cfg.free_heat_target_c,
+                zone_commands=tuple(zone_cmds),
+                reason=(
+                    f"Free energy thermal banking: forecast max {forecast:.1f}°C < "
+                    f"{cfg.free_heat_forecast_threshold_c:.1f}°C; pre-heating house to "
+                    f"{cfg.free_heat_target_c:.1f}°C"
+                ),
+                diagnostics=diag,
+                **base_flags,
+            )
+
+        return None
+
+    def _evaluate_solar_surplus(
+        self,
+        snapshot: ClimateSnapshot,
+        ideal_temp: float,
+        max_indoor: float | None,
+        base_flags: dict[str, object],
+        diag: dict[str, object],
+    ) -> ClimateDecision | None:
+        cfg = self.config
+        st = self.state
+        hyst = cfg.temp_hysteresis_c
+
+        # Solar Cooling
+        was_solar_cooling = st.last_strategy == StrategyMode.SOLAR_SURPLUS_COOL
+        cool_threshold = ideal_temp - hyst if was_solar_cooling else ideal_temp
+
+        if cfg.hvac_topology == HvacTopology.SINGLE_ZONE or not snapshot.zones:
+            if max_indoor is not None and max_indoor > cool_threshold:
+                return ClimateDecision(
+                    strategy=StrategyMode.SOLAR_SURPLUS_COOL,
+                    recommended_hvac_mode="cool",
+                    recommended_fan_mode="auto",
+                    effective_target_temp_c=ideal_temp,
+                    reason=(
+                        f"Solar surplus ({snapshot.pv_power_kw:.1f} kW): cooling indoor "
+                        f"{max_indoor:.1f}°C -> {ideal_temp:.1f}°C"
+                    ),
+                    diagnostics=diag,
+                    **base_flags,
+                )
+        else:
+            active_cool_zones: list[str] = []
+            zone_cmds: list[ZoneCommand] = []
+            for z in snapshot.zones:
+                if z.current_temp_c is not None and z.current_temp_c > cool_threshold:
+                    active_cool_zones.append(z.entity_id)
+                    zone_cmds.append(
+                        ZoneCommand(
+                            z.entity_id,
+                            self._resolve_zone_mode(z, "cool"),
+                            ideal_temp,
+                            fan_mode="auto" if cfg.hvac_topology == HvacTopology.MULTI_SPLIT else None,
+                        )
+                    )
+                else:
+                    zone_cmds.append(ZoneCommand(z.entity_id, "off", None))
+
+            if active_cool_zones:
+                return ClimateDecision(
+                    strategy=StrategyMode.SOLAR_SURPLUS_COOL,
+                    recommended_hvac_mode="cool",
+                    recommended_fan_mode="auto",
+                    effective_target_temp_c=ideal_temp,
+                    zone_commands=tuple(zone_cmds),
+                    reason=(
+                        f"Solar surplus ({snapshot.pv_power_kw:.1f} kW): cooling "
+                        f"{len(active_cool_zones)} zone(s) to {ideal_temp:.1f}°C"
+                    ),
+                    diagnostics=diag,
+                    **base_flags,
+                )
+
+        # Solar Pre-Heating on cold sunny days
+        forecast = snapshot.forecast_max_temp_c
+        if forecast is not None and forecast < cfg.free_heat_forecast_threshold_c:
+            solar_heat_target = min(cfg.free_heat_target_c, 21.5)
+            was_solar_heating = st.last_strategy == StrategyMode.SOLAR_SURPLUS_HEAT
+            heat_threshold = (
+                solar_heat_target + hyst if was_solar_heating else solar_heat_target - hyst
+            )
+
+            if cfg.hvac_topology == HvacTopology.SINGLE_ZONE or not snapshot.zones:
+                if max_indoor is not None and max_indoor < heat_threshold:
+                    return ClimateDecision(
+                        strategy=StrategyMode.SOLAR_SURPLUS_HEAT,
+                        recommended_hvac_mode="heat",
+                        recommended_fan_mode="auto",
+                        effective_target_temp_c=solar_heat_target,
+                        reason=(
+                            f"Solar surplus ({snapshot.pv_power_kw:.1f} kW) on cold day "
+                            f"({forecast:.1f}°C max): pre-heating to {solar_heat_target:.1f}°C"
+                        ),
+                        diagnostics=diag,
+                        **base_flags,
+                    )
+            else:
+                active_heat_zones: list[str] = []
+                heat_cmds: list[ZoneCommand] = []
+                for z in snapshot.zones:
+                    if z.current_temp_c is not None and z.current_temp_c < heat_threshold:
+                        active_heat_zones.append(z.entity_id)
+                        heat_cmds.append(
+                            ZoneCommand(
+                                z.entity_id,
+                                self._resolve_zone_mode(z, "heat"),
+                                solar_heat_target,
+                                fan_mode=(
+                                    "auto" if cfg.hvac_topology == HvacTopology.MULTI_SPLIT else None
+                                ),
+                            )
+                        )
+                    else:
+                        heat_cmds.append(ZoneCommand(z.entity_id, "off", None))
+
+                if active_heat_zones:
+                    return ClimateDecision(
+                        strategy=StrategyMode.SOLAR_SURPLUS_HEAT,
+                        recommended_hvac_mode="heat",
+                        recommended_fan_mode="auto",
+                        effective_target_temp_c=solar_heat_target,
+                        zone_commands=tuple(heat_cmds),
+                        reason=(
+                            f"Solar surplus ({snapshot.pv_power_kw:.1f} kW) on cold day "
+                            f"({forecast:.1f}°C max): pre-heating {len(active_heat_zones)} zone(s) "
+                            f"to {solar_heat_target:.1f}°C"
+                        ),
+                        diagnostics=diag,
+                        **base_flags,
+                    )
+
+        return None
+
+    def _evaluate_peak_cooling(
+        self,
+        snapshot: ClimateSnapshot,
+        ideal_temp: float,
+        max_indoor: float | None,
+        solar_surplus: bool,
+        base_flags: dict[str, object],
+        diag: dict[str, object],
+    ) -> tuple[ClimateDecision | None, str | None]:
+        cfg = self.config
+        st = self.state
+        soc = snapshot.battery_soc_pct
+
+        # Determine whether peak cooling is permitted under battery / solar / grid policy
+        if cfg.has_battery:
+            if soc is None or soc < cfg.peak_soc_min_pct:
+                soc_txt = f"{soc:.0f}%" if soc is not None else "unavailable"
+                return (
+                    None,
+                    f"Peak battery protection: SOC {soc_txt} < {cfg.peak_soc_min_pct:.0f}% minimum; deferring cooling",
+                )
+            if soc >= cfg.peak_soc_abundant_pct and ideal_temp > cfg.base_ideal_temp_c:
+                effective_target = max(cfg.base_ideal_temp_c, ideal_temp - 1.0)
+            else:
+                effective_target = ideal_temp
+            source_desc = f"Peak battery-backed cooling (SOC {soc:.0f}%)"
+        else:
+            if not solar_surplus and not cfg.peak_allow_grid_cooling:
+                return (
+                    None,
+                    "Peak tariff protection (no battery): deferring grid cooling until off-peak",
+                )
+            effective_target = ideal_temp
+            source_desc = (
+                f"Peak solar-backed cooling ({snapshot.pv_power_kw:.1f} kW PV)"
+                if solar_surplus
+                else "Peak grid-permitted cooling"
+            )
+
+        was_peak_cooling = st.last_strategy == StrategyMode.PEAK_BATTERY_COOL
+        threshold = effective_target - cfg.temp_hysteresis_c if was_peak_cooling else effective_target
+
+        if cfg.hvac_topology == HvacTopology.SINGLE_ZONE or not snapshot.zones:
+            if max_indoor is not None and max_indoor > threshold:
+                return (
+                    ClimateDecision(
+                        strategy=StrategyMode.PEAK_BATTERY_COOL,
+                        recommended_hvac_mode="cool",
+                        recommended_fan_mode="auto",
+                        effective_target_temp_c=effective_target,
+                        reason=f"{source_desc}: cooling indoor {max_indoor:.1f}°C -> {effective_target:.1f}°C",
+                        diagnostics=diag,
+                        **base_flags,
+                    ),
+                    None,
+                )
+            return None, None
+
+        active_zones: list[str] = []
+        zone_cmds: list[ZoneCommand] = []
+        for z in snapshot.zones:
+            eligible = z.role == "bedroom" or cfg.cool_living_in_peak
+            if eligible and z.current_temp_c is not None and z.current_temp_c > threshold:
+                active_zones.append(z.entity_id)
+                zone_cmds.append(
+                    ZoneCommand(
+                        z.entity_id,
+                        self._resolve_zone_mode(z, "cool"),
+                        effective_target,
+                        fan_mode="auto" if cfg.hvac_topology == HvacTopology.MULTI_SPLIT else None,
+                    )
+                )
+            else:
+                zone_cmds.append(ZoneCommand(z.entity_id, "off", None))
+
+        if active_zones:
+            return (
+                ClimateDecision(
+                    strategy=StrategyMode.PEAK_BATTERY_COOL,
+                    recommended_hvac_mode="cool",
+                    recommended_fan_mode="auto",
+                    effective_target_temp_c=effective_target,
+                    zone_commands=tuple(zone_cmds),
+                    reason=f"{source_desc}: cooling {len(active_zones)} zone(s) to {effective_target:.1f}°C",
+                    diagnostics=diag,
+                    **base_flags,
+                ),
+                None,
+            )
+
+        return None, None
+
+    def _evaluate_overnight_heating(
+        self,
+        snapshot: ClimateSnapshot,
+        min_bedroom: float | None,
+        min_living: float | None,
+        base_flags: dict[str, object],
+        diag: dict[str, object],
+    ) -> ClimateDecision | None:
+        cfg = self.config
+        st = self.state
+        now_t = snapshot.now.time()
+        hyst = cfg.temp_hysteresis_c
+
+        step_target = (
+            self._current_overnight_target(now_t)
+            if cfg.overnight_use_stepped_curve
+            else cfg.overnight_flat_target_c
+        )
+        was_heating_bedrooms = st.last_strategy == StrategyMode.OVERNIGHT_HEAT
+        bedroom_needs_heat = False
+        if step_target is not None and min_bedroom is not None:
+            bed_threshold = step_target + hyst if was_heating_bedrooms else step_target
+            bedroom_needs_heat = min_bedroom < bed_threshold
+
+        in_warmup = in_time_window(now_t, cfg.morning_warmup_start, cfg.morning_warmup_end)
+        was_warmup = st.last_strategy == StrategyMode.MORNING_WARMUP
+        living_needs_heat = False
+        if in_warmup and min_living is not None:
+            if was_warmup or was_heating_bedrooms:
+                living_needs_heat = min_living < cfg.morning_warmup_target_c
+            else:
+                living_needs_heat = min_living < cfg.morning_warmup_trigger_c
+
+        if not bedroom_needs_heat and not living_needs_heat:
+            return None
+
+        zone_cmds: list[ZoneCommand] = []
+        if cfg.hvac_topology != HvacTopology.SINGLE_ZONE and snapshot.zones:
+            for z in snapshot.zones:
+                if z.role == "bedroom" and bedroom_needs_heat and step_target is not None:
+                    zone_cmds.append(
+                        ZoneCommand(
+                            z.entity_id,
+                            self._resolve_zone_mode(z, "heat"),
+                            step_target,
+                            fan_mode="low" if cfg.hvac_topology == HvacTopology.MULTI_SPLIT else None,
+                        )
+                    )
+                elif z.role == "living" and living_needs_heat:
+                    zone_cmds.append(
+                        ZoneCommand(
+                            z.entity_id,
+                            self._resolve_zone_mode(z, "heat"),
+                            cfg.morning_warmup_target_c,
+                            fan_mode="low" if cfg.hvac_topology == HvacTopology.MULTI_SPLIT else None,
+                        )
+                    )
+                else:
+                    zone_cmds.append(ZoneCommand(z.entity_id, "off", None))
+
+        if bedroom_needs_heat and living_needs_heat:
+            strategy = StrategyMode.OVERNIGHT_HEAT
+            target = step_target
+            reason = (
+                f"Overnight heating (bedrooms {min_bedroom:.1f}°C -> {step_target:.1f}°C) "
+                f"+ morning living warm-up ({min_living:.1f}°C -> {cfg.morning_warmup_target_c:.1f}°C)"
+            )
+        elif bedroom_needs_heat:
+            strategy = StrategyMode.OVERNIGHT_HEAT
+            target = step_target
+            reason = (
+                f"Overnight heating: indoor temp {min_bedroom:.1f}°C < "
+                f"{step_target:.1f}°C target"
+            )
+        else:
+            strategy = StrategyMode.MORNING_WARMUP
+            target = cfg.morning_warmup_target_c
+            reason = (
+                f"Morning living warm-up: living temp {min_living:.1f}°C < "
+                f"{cfg.morning_warmup_trigger_c:.1f}°C; heating to {cfg.morning_warmup_target_c:.1f}°C"
+            )
+
+        return ClimateDecision(
+            strategy=strategy,
+            recommended_hvac_mode="heat",
+            recommended_fan_mode="low",
+            effective_target_temp_c=target,
+            zone_commands=tuple(zone_cmds),
+            reason=reason,
+            diagnostics=diag,
+            **base_flags,
+        )
+
+    def _evaluate_economizer_and_air_quality(
+        self,
+        snapshot: ClimateSnapshot,
+        max_indoor: float | None,
+        max_bedroom: float | None,
+        min_vent_temp: float,
+        night_quiet: bool,
+        peak_active: bool,
+        economizer_available: bool,
+        base_flags: dict[str, object],
+        diag: dict[str, object],
+    ) -> ClimateDecision | None:
+        cfg = self.config
+        st = self.state
+        ref_temp = max_bedroom if max_bedroom is not None else max_indoor
+        fan_mode = self._select_vent_fan_mode(ref_temp, night_quiet=night_quiet)
+        damper_max = 80 if (ref_temp is not None and ref_temp > 23.0) else 60
+
+        def _multi_split_cmds(mode: str) -> tuple[ZoneCommand, ...]:
+            if cfg.hvac_topology != HvacTopology.MULTI_SPLIT:
+                return ()
+            return tuple(
+                ZoneCommand(z.entity_id, mode, None, fan_mode=fan_mode) for z in snapshot.zones
+            )
+
+        # 6a. Free-Cooling Economizer
+        if economizer_available:
+            st.economizer_active = True
+            st.ventilation_active = True
+            st.dry_active = False
+            delta = (max_indoor or 0.0) - (snapshot.outdoor_temp_c or 0.0)
+            return ClimateDecision(
+                strategy=StrategyMode.ECONOMIZER_FREE_COOL,
+                recommended_hvac_mode="fan_only",
+                recommended_fan_mode=fan_mode,
+                effective_target_temp_c=None,
+                zone_commands=_multi_split_cmds("fan_only"),
+                damper_max_pct=80,
+                reason=(
+                    f"Free-cooling economizer: outdoor {snapshot.outdoor_temp_c:.1f}°C is "
+                    f"{delta:.1f}°C cooler than indoor {max_indoor:.1f}°C"
+                ),
+                diagnostics=diag,
+                **base_flags,
+            )
+        st.economizer_active = False
+
+        # 6b & 6c. CO2, Warm Room & Humidity Ventilation / Dry Mode
+        temp_safe_for_vent = (
+            (ref_temp is not None and ref_temp > min_vent_temp)
+            or (snapshot.outdoor_temp_c is not None and snapshot.outdoor_temp_c > min_vent_temp)
+        )
+        if not temp_safe_for_vent:
+            st.ventilation_active = False
+            st.dry_active = False
+            return None
+
+        max_co2 = max(snapshot.co2_readings_ppm) if snapshot.co2_readings_ppm else None
+        co2_threshold = (
+            cfg.target_co2_ppm - cfg.co2_hysteresis_ppm
+            if st.ventilation_active
+            else cfg.target_co2_ppm
+        )
+        co2_high = max_co2 is not None and max_co2 > co2_threshold
+
+        warm_threshold = 25.5 if st.ventilation_active else 26.0
+        outdoor_not_hotter = (
+            snapshot.outdoor_temp_c is None
+            or ref_temp is None
+            or snapshot.outdoor_temp_c <= ref_temp
+        )
+        room_warm = ref_temp is not None and ref_temp > warm_threshold and outdoor_not_hotter
+
+        max_hum = max(snapshot.humidity_readings_pct) if snapshot.humidity_readings_pct else None
+        hum_target = (
+            cfg.target_humidity_hot_pct
+            if (ref_temp is not None and ref_temp > 24.0)
+            else cfg.target_humidity_mild_pct
+        )
+        hum_threshold = hum_target - cfg.humidity_hysteresis_pct if st.dry_active else hum_target
+        hum_high = max_hum is not None and max_hum > hum_threshold
+
+        if not (co2_high or room_warm or hum_high):
+            st.ventilation_active = False
+            st.dry_active = False
+            return None
+
+        soc = snapshot.battery_soc_pct
+        can_run_dry = (
+            not peak_active
+            or (cfg.has_battery and (soc is None or soc >= cfg.peak_soc_min_pct))
+            or (not cfg.has_battery and cfg.peak_allow_grid_cooling)
+        )
+
+        if hum_high and can_run_dry:
+            st.dry_active = True
+            st.ventilation_active = True
+            return ClimateDecision(
+                strategy=StrategyMode.AIR_QUALITY_DRY,
+                recommended_hvac_mode="dry",
+                recommended_fan_mode=fan_mode,
+                effective_target_temp_c=None,
+                zone_commands=_multi_split_cmds("dry"),
+                damper_max_pct=damper_max,
+                reason=(
+                    f"Dehumidification active: indoor humidity {max_hum:.0f}% > "
+                    f"{hum_target:.0f}% target"
+                ),
+                diagnostics=diag,
+                **base_flags,
+            )
+
+        st.dry_active = False
+        st.ventilation_active = True
+        triggers: list[str] = []
+        if co2_high and max_co2 is not None:
+            triggers.append(f"CO2 {max_co2:.0f} ppm > {cfg.target_co2_ppm:.0f}")
+        if room_warm and ref_temp is not None:
+            triggers.append(f"room temp {ref_temp:.1f}°C > 26°C")
+        if hum_high and max_hum is not None:
+            triggers.append(f"humidity {max_hum:.0f}% (fan fallback during peak)")
+
+        return ClimateDecision(
+            strategy=StrategyMode.AIR_QUALITY_VENT,
+            recommended_hvac_mode="fan_only",
+            recommended_fan_mode=fan_mode,
+            effective_target_temp_c=None,
+            zone_commands=_multi_split_cmds("fan_only"),
+            damper_max_pct=damper_max,
+            reason=f"Smart ventilation ({', '.join(triggers)})",
+            diagnostics=diag,
+            **base_flags,
+        )
+
+    # ------------------------------------------------------------------
+    # State helpers & anti-short-cycling
+    # ------------------------------------------------------------------
+
+    def _resolve_zone_mode(self, zone: ZoneReading, desired_main_mode: str) -> str:
+        """Choose the active hvac_mode for a zone or independent split unit."""
+        if self.config.hvac_topology == HvacTopology.MULTI_SPLIT:
+            return desired_main_mode
+        if self.config.zone_active_hvac_mode != "auto_detect":
+            return self.config.zone_active_hvac_mode
+        if not zone.supported_hvac_modes or "heat_cool" in zone.supported_hvac_modes:
+            return "heat_cool"
+        if desired_main_mode in zone.supported_hvac_modes:
+            return desired_main_mode
+        return "heat_cool"
+
+    def _finalize(
+        self,
+        decision: ClimateDecision,
+        now: datetime,
+        bypass_cycle_guard: bool = False,
+    ) -> ClimateDecision:
+        """Apply anti-short-cycling protection and commit state transitions."""
+        st = self.state
+        prev_mode = st.last_commanded_hvac_mode
+        new_mode = decision.recommended_hvac_mode
+
+        if (
+            not bypass_cycle_guard
+            and prev_mode is not None
+            and prev_mode != new_mode
+            and (prev_mode in COMPRESSOR_MODES or new_mode in COMPRESSOR_MODES)
+            and st.last_mode_change_at is not None
+            and (now - st.last_mode_change_at) < timedelta(minutes=self.config.min_cycle_minutes)
+        ):
+            remaining = self.config.min_cycle_minutes - int(
+                (now - st.last_mode_change_at).total_seconds() // 60
+            )
+            return replace(
+                decision,
+                recommended_hvac_mode=prev_mode,
+                cycle_guard_held=True,
+                reason=(
+                    f"{decision.reason} [Cycle guard: holding '{prev_mode}' for "
+                    f"~{max(1, remaining)} more min]"
+                ),
+            )
+
+        if prev_mode != new_mode:
+            st.last_mode_change_at = now
+        st.last_commanded_hvac_mode = new_mode
+        st.last_strategy = decision.strategy
+        return decision
+
+    def _update_solar_surplus(self, pv_power_kw: float | None) -> bool:
+        if pv_power_kw is None:
+            self.state.solar_surplus_active = False
+            return False
+        if self.state.solar_surplus_active:
+            self.state.solar_surplus_active = pv_power_kw >= self.config.pv_surplus_exit_kw
+        else:
+            self.state.solar_surplus_active = pv_power_kw >= self.config.pv_surplus_kw
+        return self.state.solar_surplus_active
+
+    def _update_high_usage_guard(
+        self, snapshot: ClimateSnapshot, peak_active: bool
+    ) -> tuple[bool, float | None]:
+        """Track sustained high grid import (or non-solar consumption) during peak hours."""
+        if not peak_active:
+            self.state.high_usage_since = None
+            return False, snapshot.grid_import_kw
+
+        effective_import: float | None = None
+        if snapshot.grid_import_kw is not None:
+            effective_import = snapshot.grid_import_kw
+        elif snapshot.consumed_power_kw is not None and (
+            snapshot.pv_power_kw is None or snapshot.pv_power_kw < 1.0
+        ):
+            effective_import = snapshot.consumed_power_kw
+
+        if effective_import is not None and effective_import > self.config.high_usage_limit_kw:
+            if self.state.high_usage_since is None:
+                self.state.high_usage_since = snapshot.now
+            elapsed = snapshot.now - self.state.high_usage_since
+            tripped = elapsed >= timedelta(minutes=self.config.high_usage_duration_min)
+            return tripped, effective_import
+
+        self.state.high_usage_since = None
+        return False, effective_import
+
+    def _update_cold_alert(self, snapshot: ClimateSnapshot) -> None:
+        now = snapshot.now
+        if now.time() >= time(7, 0) and self.state.last_alert_reset_date != now.date():
+            self.state.cold_alert_latched = False
+            self.state.last_alert_reset_date = now.date()
+
+        if in_time_window(now.time(), time(0, 0), time(6, 0)):
+            temps = self._collect_temps(snapshot, role="bedroom")
+            if not temps and snapshot.main_current_temp_c is not None:
+                temps = [snapshot.main_current_temp_c]
+            if temps and min(temps) < self.config.cold_alert_temp_c:
+                self.state.cold_alert_latched = True
+
+    def _classify_energy_tier(
+        self,
+        free_active: bool,
+        solar_surplus: bool,
+        peak_active: bool,
+        overnight_active: bool,
+        battery_soc: float | None,
+    ) -> EnergyTier:
+        if free_active:
+            return EnergyTier.FREE_WINDOW
+        if solar_surplus:
+            return EnergyTier.SOLAR_SURPLUS
+        if peak_active:
+            if not self.config.has_battery:
+                return EnergyTier.PEAK_GRID_ONLY
+            if battery_soc is not None and battery_soc >= self.config.peak_soc_abundant_pct:
+                return EnergyTier.PEAK_ABUNDANT_BATTERY
+            if battery_soc is not None and battery_soc >= self.config.peak_soc_min_pct:
+                return EnergyTier.PEAK_MODERATE_BATTERY
+            return EnergyTier.PEAK_LOW_BATTERY
+        if overnight_active:
+            return EnergyTier.OFF_PEAK_OVERNIGHT
+        return EnergyTier.STANDARD
+
+    def _calculate_ideal_temp(
+        self,
+        free_active: bool,
+        solar_surplus: bool,
+        peak_active: bool,
+        forecast_max: float | None,
+    ) -> float:
+        cfg = self.config
+        if free_active and forecast_max is not None:
+            if forecast_max > cfg.free_cool_forecast_threshold_c:
+                return cfg.free_cool_target_c
+            if forecast_max < cfg.free_heat_forecast_threshold_c:
+                return cfg.free_heat_target_c
+            return cfg.base_ideal_temp_c
+
+        # Users without solar keep base comfort temp off-peak, relaxing during peak hours
+        if not cfg.has_solar:
+            return cfg.base_ideal_temp_c + (4.0 if peak_active else 0.0)
+
+        if forecast_max is not None and forecast_max > 35.0:
+            return cfg.base_ideal_temp_c + (1.0 if solar_surplus else 5.0)
+        if forecast_max is None or forecast_max > 25.0:
+            return cfg.base_ideal_temp_c + (0.0 if solar_surplus else 4.0)
+        return cfg.base_ideal_temp_c + (2.0 if solar_surplus else 5.0)
+
+    def _is_economizer_available(
+        self,
+        max_indoor: float | None,
+        outdoor_temp: float | None,
+        min_vent_temp: float,
+    ) -> bool:
+        if max_indoor is None or outdoor_temp is None:
+            return False
+        if outdoor_temp < min_vent_temp:
+            return False
+        cfg = self.config
+        if self.state.economizer_active:
+            return (
+                max_indoor >= cfg.economizer_trigger_temp_c - cfg.temp_hysteresis_c
+                and (max_indoor - outdoor_temp) >= 0.5
+            )
+        return (
+            max_indoor >= cfg.economizer_trigger_temp_c
+            and (max_indoor - outdoor_temp) >= cfg.economizer_delta_c
+        )
+
+    def _current_overnight_target(self, now_t: time) -> float | None:
+        for step in self.config.overnight_steps:
+            if in_time_window(now_t, step.start, step.end):
+                return step.target_temp_c
+        return None
+
+    @staticmethod
+    def _select_vent_fan_mode(ref_temp: float | None, night_quiet: bool) -> str:
+        temp = ref_temp if ref_temp is not None else 23.0
+        if night_quiet:
+            if temp > 28.0:
+                return "medium"
+            if temp > 25.0:
+                return "auto"
+            return "low"
+        return "high" if temp > 27.0 else "auto"
+
+    @staticmethod
+    def _collect_temps(snapshot: ClimateSnapshot, role: str) -> list[float]:
+        temps: list[float] = []
+        if role == "bedroom":
+            temps.extend(snapshot.bedroom_temps_c)
+        elif role == "living":
+            temps.extend(snapshot.living_temps_c)
+        for zone in snapshot.zones:
+            if zone.role == role and zone.current_temp_c is not None:
+                temps.append(zone.current_temp_c)
+        return temps
+
+    @staticmethod
+    def _all_zones_off(zones: list[ZoneReading]) -> tuple[ZoneCommand, ...]:
+        return tuple(ZoneCommand(z.entity_id, "off", None) for z in zones)

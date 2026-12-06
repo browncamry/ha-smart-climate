@@ -1,0 +1,548 @@
+"""Comprehensive unit tests for SmartClimateEngine."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+import unittest
+
+from tests.ha_stubs import install_ha_stubs
+
+install_ha_stubs()
+
+from custom_components.smart_climate.const import (  # noqa: E402
+    EnergyTier,
+    HvacTopology,
+    StrategyMode,
+)
+from custom_components.smart_climate.engine import SmartClimateEngine  # noqa: E402
+from custom_components.smart_climate.models import (  # noqa: E402
+    ClimateConfig,
+    ClimateSnapshot,
+    ZoneReading,
+)
+
+
+def _zones(master: float = 23.0, kids: float = 23.0, living: float = 23.0) -> list[ZoneReading]:
+    return [
+        ZoneReading("climate.master_leisur", role="bedroom", current_temp_c=master),
+        ZoneReading("climate.m_js_rooms", role="bedroom", current_temp_c=kids),
+        ZoneReading("climate.living", role="living", current_temp_c=living),
+    ]
+
+
+class TestSmartClimateEngine(unittest.TestCase):
+    """Test all decision branches, hysteresis, and bug fixes of the engine."""
+
+    def test_free_period_precool_and_clean_exit(self) -> None:
+        engine = SmartClimateEngine(ClimateConfig())
+
+        # 12:30 during free period on a hot 33°C forecast day -> pre-cool bedrooms to 20°C
+        snap = ClimateSnapshot(
+            now=datetime(2026, 1, 15, 12, 30),
+            zones=_zones(master=25.0, kids=25.0, living=26.0),
+            forecast_max_temp_c=33.0,
+            pv_power_kw=4.0,
+        )
+        dec = engine.evaluate(snap)
+        self.assertEqual(dec.strategy, StrategyMode.FREE_PERIOD_PRECOOL)
+        self.assertEqual(dec.energy_tier, EnergyTier.FREE_WINDOW)
+        self.assertEqual(dec.recommended_hvac_mode, "cool")
+        self.assertEqual(dec.effective_target_temp_c, 20.0)
+        self.assertTrue(dec.free_period_active)
+
+        cmd_map = {c.entity_id: c for c in dec.zone_commands}
+        self.assertEqual(cmd_map["climate.master_leisur"].hvac_mode, "heat_cool")
+        self.assertEqual(cmd_map["climate.master_leisur"].target_temp_c, 20.0)
+        self.assertEqual(cmd_map["climate.m_js_rooms"].hvac_mode, "heat_cool")
+        self.assertEqual(cmd_map["climate.living"].hvac_mode, "off")
+
+        # 14:55 end of free period -> cleanly exits to IDLE even within 10 min of a mode change
+        snap_end = ClimateSnapshot(
+            now=datetime(2026, 1, 15, 14, 55),
+            zones=_zones(master=20.5, kids=20.5, living=24.0),
+            forecast_max_temp_c=33.0,
+            pv_power_kw=2.0,
+        )
+        dec_end = engine.evaluate(snap_end)
+        self.assertEqual(dec_end.strategy, StrategyMode.IDLE)
+        self.assertEqual(dec_end.recommended_hvac_mode, "off")
+        self.assertFalse(dec_end.free_period_active)
+        self.assertFalse(dec_end.cycle_guard_held)
+
+    def test_free_period_preheat_on_cold_day(self) -> None:
+        engine = SmartClimateEngine(ClimateConfig())
+        snap = ClimateSnapshot(
+            now=datetime(2026, 7, 10, 13, 0),
+            zones=_zones(master=17.0, kids=16.5, living=17.5),
+            forecast_max_temp_c=13.5,
+        )
+        dec = engine.evaluate(snap)
+        self.assertEqual(dec.strategy, StrategyMode.FREE_PERIOD_PREHEAT)
+        self.assertEqual(dec.recommended_hvac_mode, "heat")
+        self.assertEqual(dec.effective_target_temp_c, 23.0)
+        # All zones including living are pre-heated
+        self.assertTrue(all(c.hvac_mode == "heat_cool" and c.target_temp_c == 23.0 for c in dec.zone_commands))
+
+    def test_solar_surplus_dynamic_ideal_temp_and_hysteresis(self) -> None:
+        engine = SmartClimateEngine(ClimateConfig())
+
+        # 10:30, forecast 38°C, PV 6.0 kW -> ideal_temp = 25.0°C, cools warm bedroom
+        dec1 = engine.evaluate(
+            ClimateSnapshot(
+                now=datetime(2026, 1, 15, 10, 30),
+                zones=_zones(master=26.0, kids=24.0, living=24.0),
+                forecast_max_temp_c=38.0,
+                pv_power_kw=6.0,
+            )
+        )
+        self.assertEqual(dec1.strategy, StrategyMode.SOLAR_SURPLUS_COOL)
+        self.assertEqual(dec1.ideal_temp_c, 25.0)
+        self.assertTrue(dec1.solar_surplus_active)
+        cmd_map = {c.entity_id: c for c in dec1.zone_commands}
+        self.assertEqual(cmd_map["climate.master_leisur"].hvac_mode, "heat_cool")
+        self.assertEqual(cmd_map["climate.m_js_rooms"].hvac_mode, "off")
+
+        # Cloud dips PV to 4.0 kW (above 3.5 kW exit threshold) -> stays in solar surplus
+        dec2 = engine.evaluate(
+            ClimateSnapshot(
+                now=datetime(2026, 1, 15, 10, 45),
+                zones=_zones(master=25.8, kids=24.0, living=24.0),
+                forecast_max_temp_c=38.0,
+                pv_power_kw=4.0,
+            )
+        )
+        self.assertTrue(dec2.solar_surplus_active)
+        self.assertEqual(dec2.strategy, StrategyMode.SOLAR_SURPLUS_COOL)
+
+        # PV drops to 2.0 kW -> exits solar surplus, ideal_temp shifts to 29.0°C, HVAC idles
+        dec3 = engine.evaluate(
+            ClimateSnapshot(
+                now=datetime(2026, 1, 15, 11, 0),
+                zones=_zones(master=25.8, kids=24.0, living=24.0),
+                forecast_max_temp_c=38.0,
+                pv_power_kw=2.0,
+            )
+        )
+        self.assertFalse(dec3.solar_surplus_active)
+        self.assertEqual(dec3.ideal_temp_c, 29.0)
+        self.assertEqual(dec3.recommended_hvac_mode, "off")
+
+    def test_peak_battery_soc_tiers(self) -> None:
+        # 1. Low battery (<57%) -> protect battery, no compressor cooling
+        engine_low = SmartClimateEngine(ClimateConfig())
+        dec_low = engine_low.evaluate(
+            ClimateSnapshot(
+                now=datetime(2026, 1, 15, 18, 0),
+                zones=_zones(master=29.5, kids=29.0, living=29.0),
+                forecast_max_temp_c=30.0,
+                pv_power_kw=0.2,
+                battery_soc_pct=45.0,
+                outdoor_temp_c=32.0,
+            )
+        )
+        self.assertEqual(dec_low.strategy, StrategyMode.PEAK_BATTERY_PROTECT)
+        self.assertEqual(dec_low.energy_tier, EnergyTier.PEAK_LOW_BATTERY)
+        self.assertEqual(dec_low.recommended_hvac_mode, "off")
+
+        # 2. Moderate battery (65%) -> cool to ideal_temp (28°C on 30°C day)
+        engine_mid = SmartClimateEngine(ClimateConfig())
+        dec_mid = engine_mid.evaluate(
+            ClimateSnapshot(
+                now=datetime(2026, 1, 15, 18, 0),
+                zones=_zones(master=28.8, kids=26.0, living=29.0),
+                forecast_max_temp_c=30.0,
+                pv_power_kw=0.2,
+                battery_soc_pct=65.0,
+                outdoor_temp_c=32.0,
+            )
+        )
+        self.assertEqual(dec_mid.strategy, StrategyMode.PEAK_BATTERY_COOL)
+        self.assertEqual(dec_mid.energy_tier, EnergyTier.PEAK_MODERATE_BATTERY)
+        self.assertEqual(dec_mid.recommended_hvac_mode, "cool")
+        self.assertEqual(dec_mid.effective_target_temp_c, 28.0)
+
+        # 3. Abundant battery (85%) -> 1°C comfort bonus (27°C), NOT a buggy 20°C flip
+        engine_high = SmartClimateEngine(ClimateConfig())
+        dec_high = engine_high.evaluate(
+            ClimateSnapshot(
+                now=datetime(2026, 1, 15, 18, 0),
+                zones=_zones(master=27.5, kids=23.0, living=25.0),
+                forecast_max_temp_c=30.0,
+                pv_power_kw=0.2,
+                battery_soc_pct=85.0,
+                outdoor_temp_c=32.0,
+            )
+        )
+        self.assertEqual(dec_high.strategy, StrategyMode.PEAK_BATTERY_COOL)
+        self.assertEqual(dec_high.energy_tier, EnergyTier.PEAK_ABUNDANT_BATTERY)
+        self.assertEqual(dec_high.effective_target_temp_c, 27.0)
+
+        # 4. Abundant battery (85%) when rooms are already cool -> stays IDLE (fixes YAML bug)
+        engine_cool = SmartClimateEngine(ClimateConfig())
+        dec_cool = engine_cool.evaluate(
+            ClimateSnapshot(
+                now=datetime(2026, 1, 15, 18, 0),
+                zones=_zones(master=23.0, kids=22.5, living=23.0),
+                forecast_max_temp_c=30.0,
+                pv_power_kw=0.2,
+                battery_soc_pct=85.0,
+            )
+        )
+        self.assertEqual(dec_cool.strategy, StrategyMode.IDLE)
+        self.assertEqual(dec_cool.recommended_hvac_mode, "off")
+
+    def test_high_grid_import_guard_replaces_buggy_pv_shutoff(self) -> None:
+        engine = SmartClimateEngine(ClimateConfig())
+        t0 = datetime(2026, 1, 15, 17, 30)
+
+        # High PV alone does NOT trip the guard
+        dec_pv = engine.evaluate(
+            ClimateSnapshot(
+                now=t0,
+                zones=_zones(master=29.0, kids=29.0),
+                pv_power_kw=6.0,
+                grid_import_kw=0.0,
+                battery_soc_pct=80.0,
+            )
+        )
+        self.assertFalse(dec_pv.high_usage_guard_active)
+
+        # High grid import (>4 kW) starts timer at t0, still not tripped at +20 min
+        for offset in (0, 20):
+            dec = engine.evaluate(
+                ClimateSnapshot(
+                    now=t0 + timedelta(minutes=offset),
+                    zones=_zones(master=29.0, kids=29.0),
+                    pv_power_kw=0.0,
+                    grid_import_kw=4.8,
+                    battery_soc_pct=80.0,
+                )
+            )
+            self.assertFalse(dec.high_usage_guard_active)
+
+        # At +30 min sustained -> shuts off HVAC immediately
+        dec_trip = engine.evaluate(
+            ClimateSnapshot(
+                now=t0 + timedelta(minutes=30),
+                zones=_zones(master=29.0, kids=29.0),
+                pv_power_kw=0.0,
+                grid_import_kw=4.8,
+                battery_soc_pct=80.0,
+            )
+        )
+        self.assertTrue(dec_trip.high_usage_guard_active)
+        self.assertEqual(dec_trip.strategy, StrategyMode.HIGH_USAGE_SHUTOFF)
+        self.assertEqual(dec_trip.recommended_hvac_mode, "off")
+
+    def test_overnight_stepped_heating_and_5am_living_warmup(self) -> None:
+        # 23:00 -> step target 19.0°C
+        engine = SmartClimateEngine(ClimateConfig())
+        dec1 = engine.evaluate(
+            ClimateSnapshot(
+                now=datetime(2026, 7, 10, 23, 0),
+                zones=_zones(master=19.5, kids=18.2, living=17.0),
+            )
+        )
+        self.assertEqual(dec1.strategy, StrategyMode.OVERNIGHT_HEAT)
+        self.assertEqual(dec1.recommended_hvac_mode, "heat")
+        self.assertEqual(dec1.effective_target_temp_c, 19.0)
+        cmd_map = {c.entity_id: c for c in dec1.zone_commands}
+        self.assertEqual(cmd_map["climate.living"].hvac_mode, "off")
+
+        # 04:00 -> step target 21.0°C
+        dec2 = engine.evaluate(
+            ClimateSnapshot(
+                now=datetime(2026, 7, 11, 4, 0),
+                zones=_zones(master=20.0, kids=20.2, living=17.0),
+            )
+        )
+        self.assertEqual(dec2.effective_target_temp_c, 21.0)
+
+        # 05:10 -> bedrooms warm (22°C), living cold (17°C) -> morning warm-up living only
+        engine2 = SmartClimateEngine(ClimateConfig())
+        dec3 = engine2.evaluate(
+            ClimateSnapshot(
+                now=datetime(2026, 7, 11, 5, 10),
+                zones=_zones(master=22.0, kids=22.0, living=17.0),
+            )
+        )
+        self.assertEqual(dec3.strategy, StrategyMode.MORNING_WARMUP)
+        self.assertEqual(dec3.recommended_hvac_mode, "heat")
+        cmd_map3 = {c.entity_id: c for c in dec3.zone_commands}
+        self.assertEqual(cmd_map3["climate.living"].hvac_mode, "heat_cool")
+        self.assertEqual(cmd_map3["climate.living"].target_temp_c, 20.0)
+        self.assertEqual(cmd_map3["climate.master_leisur"].hvac_mode, "off")
+
+        # 05:55 -> overnight window ends cleanly
+        dec4 = engine2.evaluate(
+            ClimateSnapshot(
+                now=datetime(2026, 7, 11, 5, 55),
+                zones=_zones(master=22.0, kids=22.0, living=19.5),
+            )
+        )
+        self.assertEqual(dec4.strategy, StrategyMode.IDLE)
+        self.assertEqual(dec4.recommended_hvac_mode, "off")
+
+    def test_economizer_free_cooling(self) -> None:
+        engine = SmartClimateEngine(ClimateConfig())
+        # Indoor 26°C, outdoor alfresco 21°C (5°C cooler, >= 18°C min vent) -> economizer fan_only
+        dec = engine.evaluate(
+            ClimateSnapshot(
+                now=datetime(2026, 1, 15, 19, 30),
+                zones=_zones(master=26.0, kids=25.5, living=25.0),
+                outdoor_temp_c=21.0,
+                forecast_max_temp_c=30.0,
+                battery_soc_pct=40.0,  # Low battery, so compressor is blocked, economizer shines!
+            )
+        )
+        self.assertTrue(dec.economizer_available)
+        self.assertEqual(dec.strategy, StrategyMode.ECONOMIZER_FREE_COOL)
+        self.assertEqual(dec.recommended_hvac_mode, "fan_only")
+        self.assertEqual(dec.damper_max_pct, 80)
+
+    def test_air_quality_co2_hysteresis_and_peak_dry_fallback(self) -> None:
+        engine = SmartClimateEngine(ClimateConfig())
+        t0 = datetime(2026, 3, 10, 21, 30)
+
+        # CO2 820 ppm -> triggers ventilation
+        dec1 = engine.evaluate(
+            ClimateSnapshot(
+                now=t0,
+                zones=_zones(master=23.5, kids=23.5),
+                co2_readings_ppm=[820.0],
+                humidity_readings_pct=[50.0],
+                outdoor_temp_c=22.0,
+            )
+        )
+        self.assertEqual(dec1.strategy, StrategyMode.AIR_QUALITY_VENT)
+        self.assertEqual(dec1.recommended_hvac_mode, "fan_only")
+
+        # CO2 drops to 710 ppm (above 670 ppm hysteresis exit) -> stays ventilating
+        dec2 = engine.evaluate(
+            ClimateSnapshot(
+                now=t0 + timedelta(minutes=15),
+                zones=_zones(master=23.5, kids=23.5),
+                co2_readings_ppm=[710.0],
+                humidity_readings_pct=[50.0],
+                outdoor_temp_c=22.0,
+            )
+        )
+        self.assertEqual(dec2.strategy, StrategyMode.AIR_QUALITY_VENT)
+
+        # CO2 drops to 650 ppm -> stops ventilating & resets damper min to 0
+        dec3 = engine.evaluate(
+            ClimateSnapshot(
+                now=t0 + timedelta(minutes=30),
+                zones=_zones(master=23.5, kids=23.5),
+                co2_readings_ppm=[650.0],
+                humidity_readings_pct=[50.0],
+                outdoor_temp_c=22.0,
+            )
+        )
+        self.assertEqual(dec3.strategy, StrategyMode.IDLE)
+        self.assertEqual(dec3.recommended_hvac_mode, "off")
+        self.assertEqual(dec3.damper_min_pct, 0)
+
+        # High humidity during non-peak -> dry mode
+        dec4 = engine.evaluate(
+            ClimateSnapshot(
+                now=t0 + timedelta(minutes=45),
+                zones=_zones(master=24.5, kids=24.5),
+                humidity_readings_pct=[62.0],
+                outdoor_temp_c=23.0,
+            )
+        )
+        self.assertEqual(dec4.strategy, StrategyMode.AIR_QUALITY_DRY)
+        self.assertEqual(dec4.recommended_hvac_mode, "dry")
+
+        # High humidity during peak with LOW battery -> falls back to fan_only
+        engine_peak = SmartClimateEngine(ClimateConfig())
+        dec_peak_hum = engine_peak.evaluate(
+            ClimateSnapshot(
+                now=datetime(2026, 3, 10, 18, 0),
+                zones=_zones(master=24.5, kids=24.5),
+                humidity_readings_pct=[65.0],
+                outdoor_temp_c=24.0,
+                battery_soc_pct=30.0,
+            )
+        )
+        self.assertEqual(dec_peak_hum.strategy, StrategyMode.AIR_QUALITY_VENT)
+        self.assertEqual(dec_peak_hum.recommended_hvac_mode, "fan_only")
+
+    def test_anti_short_cycling_guard_and_override(self) -> None:
+        engine = SmartClimateEngine(ClimateConfig(min_cycle_minutes=10))
+        t0 = datetime(2026, 1, 15, 10, 0)
+
+        # Enter solar cooling
+        dec1 = engine.evaluate(
+            ClimateSnapshot(
+                now=t0,
+                zones=_zones(master=26.0),
+                forecast_max_temp_c=30.0,
+                pv_power_kw=6.0,
+            )
+        )
+        self.assertEqual(dec1.recommended_hvac_mode, "cool")
+
+        # 3 minutes later PV drops -> engine wants off, but cycle guard holds 'cool'
+        dec2 = engine.evaluate(
+            ClimateSnapshot(
+                now=t0 + timedelta(minutes=3),
+                zones=_zones(master=25.0),
+                forecast_max_temp_c=30.0,
+                pv_power_kw=1.0,
+            )
+        )
+        self.assertTrue(dec2.cycle_guard_held)
+        self.assertEqual(dec2.recommended_hvac_mode, "cool")
+
+        # 11 minutes later -> allowed to turn off
+        dec3 = engine.evaluate(
+            ClimateSnapshot(
+                now=t0 + timedelta(minutes=11),
+                zones=_zones(master=25.0),
+                forecast_max_temp_c=30.0,
+                pv_power_kw=1.0,
+            )
+        )
+        self.assertFalse(dec3.cycle_guard_held)
+        self.assertEqual(dec3.recommended_hvac_mode, "off")
+
+        # Manual override pauses control
+        engine.set_override(t0 + timedelta(minutes=60))
+        dec_ov = engine.evaluate(
+            ClimateSnapshot(
+                now=t0 + timedelta(minutes=20),
+                main_hvac_mode="cool",
+                zones=_zones(master=22.0),
+            )
+        )
+        self.assertEqual(dec_ov.strategy, StrategyMode.MANUAL_OVERRIDE)
+        self.assertEqual(dec_ov.recommended_hvac_mode, "cool")
+
+    def test_cold_room_overnight_alert_latch_and_reset(self) -> None:
+        engine = SmartClimateEngine(ClimateConfig(cold_alert_temp_c=22.0))
+
+        # 02:00 bedroom 21.2°C -> latches cold room alert
+        dec1 = engine.evaluate(
+            ClimateSnapshot(
+                now=datetime(2026, 7, 10, 2, 0),
+                bedroom_temps_c=[21.2],
+            )
+        )
+        self.assertTrue(dec1.cold_room_alert)
+
+        # 07:05 -> resets latch
+        dec2 = engine.evaluate(
+            ClimateSnapshot(
+                now=datetime(2026, 7, 10, 7, 5),
+                bedroom_temps_c=[21.5],
+            )
+        )
+        self.assertFalse(dec2.cold_room_alert)
+        self.assertFalse(engine.state.cold_alert_latched)
+
+    def test_no_battery_peak_grid_protection_and_opt_in(self) -> None:
+        # Solar-only home (no battery): peak grid cooling deferred by default
+        engine = SmartClimateEngine(
+            ClimateConfig(has_battery=False, has_solar=True, peak_allow_grid_cooling=False)
+        )
+        dec = engine.evaluate(
+            ClimateSnapshot(
+                now=datetime(2026, 1, 15, 18, 0),
+                zones=_zones(master=29.5, kids=29.0),
+                forecast_max_temp_c=31.0,
+                pv_power_kw=0.5,
+                outdoor_temp_c=32.0,
+            )
+        )
+        self.assertEqual(dec.energy_tier, EnergyTier.PEAK_GRID_ONLY)
+        self.assertEqual(dec.strategy, StrategyMode.PEAK_GRID_PROTECT)
+        self.assertEqual(dec.recommended_hvac_mode, "off")
+
+        # When peak_allow_grid_cooling=True, allows cooling to conservative ideal_temp (28°C)
+        engine_optin = SmartClimateEngine(
+            ClimateConfig(has_battery=False, has_solar=True, peak_allow_grid_cooling=True)
+        )
+        dec_optin = engine_optin.evaluate(
+            ClimateSnapshot(
+                now=datetime(2026, 1, 15, 18, 0),
+                zones=_zones(master=29.5, kids=25.0),
+                forecast_max_temp_c=31.0,
+                pv_power_kw=0.5,
+                outdoor_temp_c=32.0,
+            )
+        )
+        self.assertEqual(dec_optin.strategy, StrategyMode.PEAK_BATTERY_COOL)
+        self.assertEqual(dec_optin.recommended_hvac_mode, "cool")
+        self.assertEqual(dec_optin.effective_target_temp_c, 28.0)
+
+    def test_single_zone_and_multi_split_topologies(self) -> None:
+        # Single-zone thermostat with no child zones, no CO2, no humidity, flat overnight heat
+        sz_engine = SmartClimateEngine(
+            ClimateConfig(
+                hvac_topology=HvacTopology.SINGLE_ZONE,
+                has_battery=False,
+                has_solar=False,
+                enable_free_period=False,
+                overnight_use_stepped_curve=False,
+                overnight_flat_target_c=19.5,
+            )
+        )
+        dec_sz = sz_engine.evaluate(
+            ClimateSnapshot(
+                now=datetime(2026, 7, 10, 23, 30),
+                main_current_temp_c=18.0,
+            )
+        )
+        self.assertEqual(dec_sz.strategy, StrategyMode.OVERNIGHT_HEAT)
+        self.assertEqual(dec_sz.recommended_hvac_mode, "heat")
+        self.assertEqual(dec_sz.effective_target_temp_c, 19.5)
+        self.assertEqual(dec_sz.zone_commands, ())
+
+        # Multi-split: independent units get direct 'cool' mode (not 'heat_cool')
+        ms_engine = SmartClimateEngine(
+            ClimateConfig(hvac_topology=HvacTopology.MULTI_SPLIT)
+        )
+        dec_ms = ms_engine.evaluate(
+            ClimateSnapshot(
+                now=datetime(2026, 1, 15, 11, 0),
+                zones=_zones(master=26.0, kids=22.0, living=25.5),
+                forecast_max_temp_c=30.0,
+                pv_power_kw=6.0,
+            )
+        )
+        self.assertEqual(dec_ms.strategy, StrategyMode.SOLAR_SURPLUS_COOL)
+        cmd_map = {c.entity_id: c for c in dec_ms.zone_commands}
+        self.assertEqual(cmd_map["climate.master_leisur"].hvac_mode, "cool")
+        self.assertEqual(cmd_map["climate.living"].hvac_mode, "cool")
+        self.assertEqual(cmd_map["climate.m_js_rooms"].hvac_mode, "off")
+
+    def test_feature_toggles_disable_free_period_and_overnight_heating(self) -> None:
+        engine = SmartClimateEngine(
+            ClimateConfig(enable_free_period=False, enable_overnight_heating=False)
+        )
+        # 12:30 hot day without free period enabled -> does NOT pre-cool
+        dec_day = engine.evaluate(
+            ClimateSnapshot(
+                now=datetime(2026, 1, 15, 12, 30),
+                zones=_zones(master=25.0, kids=25.0),
+                forecast_max_temp_c=34.0,
+                pv_power_kw=2.0,
+            )
+        )
+        self.assertFalse(dec_day.free_period_active)
+        self.assertEqual(dec_day.strategy, StrategyMode.IDLE)
+
+        # 02:00 cold night without overnight heating enabled -> stays IDLE
+        dec_night = engine.evaluate(
+            ClimateSnapshot(
+                now=datetime(2026, 7, 10, 2, 0),
+                zones=_zones(master=17.0, kids=17.0),
+            )
+        )
+        self.assertEqual(dec_night.strategy, StrategyMode.IDLE)
+
+
+if __name__ == "__main__":
+    unittest.main()

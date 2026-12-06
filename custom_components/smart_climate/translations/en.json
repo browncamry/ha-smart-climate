@@ -1,0 +1,106 @@
+{
+  "config": {
+    "error": {
+      "no_climate_units": "Please select at least one bedroom or living room climate unit."
+    },
+    "step": {
+      "user": {
+        "title": "HVAC Architecture & Features",
+        "description": "Choose your HVAC architecture and optional tariff/heating features. Starts safely in Dry-Run mode by default so you can verify decisions before enabling active control.",
+        "data": {
+          "hvac_topology": "HVAC System Type",
+          "enable_free_period": "Enable Free-Energy Window Thermal Banking",
+          "enable_overnight_heating": "Enable Overnight Heating Schedule",
+          "dry_run": "Start in Dry-Run Mode (Advise Only)"
+        }
+      },
+      "hvac": {
+        "title": "HVAC Controller & Zone Entities",
+        "description": "Select the climate entities for your system. Dampers are optional and only used for ducted systems.",
+        "data": {
+          "main_climate_entity": "Main HVAC Controller / Thermostat",
+          "bedroom_zone_entities": "Bedroom Zone / Split Climate Entities",
+          "living_zone_entities": "Living Area Zone / Split Climate Entities",
+          "damper_max_entities": "Damper Maximum Limit Entities (number.*)",
+          "damper_min_entities": "Damper Minimum Limit Entities (number.*)",
+          "damper_cover_entities": "Damper Position Entities (cover.*)"
+        }
+      },
+      "energy": {
+        "title": "Solar PV, Battery & Grid Sensors (Optional)",
+        "description": "Map any available inverter, battery, or grid meter sensors. Both Watts (W) and Kilowatts (kW) are automatically normalized. Leave blank if you don't have that hardware.",
+        "data": {
+          "pv_power_sensor": "Solar PV Power Sensor (W or kW)",
+          "battery_soc_sensor": "Battery State of Charge Sensor (%)",
+          "grid_import_sensor": "Grid Import / Net Grid Power Sensor (W or kW)",
+          "grid_invert_sign": "Invert Grid Sensor Sign (enable if negative = importing)",
+          "consumed_power_sensor": "House Consumed Power Sensor (W or kW)"
+        }
+      },
+      "environment": {
+        "title": "Weather, Outdoor & Air Quality Sensors (Optional)",
+        "description": "Select a native Home Assistant Weather entity (or dedicated forecast max sensor) and any optional outdoor, room temperature, CO2, or humidity sensors. All fields here are optional.",
+        "data": {
+          "weather_entity": "Weather Entity (auto-reads daily forecast high & outdoor temp)",
+          "forecast_max_sensor": "Dedicated Forecast Max Temperature Sensor (optional override)",
+          "outdoor_temp_sensor": "Outdoor / Alfresco Temperature Sensor (for economizer free cooling)",
+          "bedroom_temp_sensors": "Additional Bedroom Temperature Sensors",
+          "living_temp_sensors": "Additional Living Room Temperature Sensors",
+          "co2_sensors": "CO2 Sensors (ppm, optional)",
+          "humidity_sensors": "Humidity Sensors (%, optional)"
+        }
+      },
+      "schedule": {
+        "title": "Energy Windows & Optimization Targets",
+        "description": "Fine-tune windows and thresholds for the features and sensors you configured.",
+        "data": {
+          "base_ideal_temp": "Base Ideal Cooling Temperature (°C)",
+          "peak_start": "Peak Tariff Hours Start",
+          "peak_end": "Peak Tariff Hours End",
+          "free_period_start": "Free Energy Period Start",
+          "free_period_end": "Free Energy Period End",
+          "free_cool_target": "Free-Period Pre-Cool Target (°C)",
+          "free_heat_target": "Free-Period Pre-Heat Target (°C)",
+          "overnight_start": "Overnight Heating Window Start",
+          "overnight_end": "Overnight Heating Window End",
+          "overnight_use_stepped_curve": "Use Stepped Overnight Comfort Curve (19°C -> 21°C)",
+          "overnight_flat_target": "Flat Overnight Heating Target (°C, if stepped curve off)",
+          "pv_surplus_kw": "Solar Surplus Threshold (kW)",
+          "peak_soc_min": "Peak Minimum Battery SOC (%)",
+          "peak_soc_abundant": "Peak Abundant Battery SOC (%)",
+          "peak_allow_grid_cooling": "Allow Peak-Hour Cooling on Grid Power (no battery)",
+          "target_co2_ppm": "Target CO2 Threshold (ppm)",
+          "economizer_delta_c": "Economizer Outdoor-Indoor Delta (°C)"
+        }
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Smart Climate Optimizer Settings",
+        "description": "Adjust energy windows, battery/grid policies, and optimization thresholds.",
+        "data": {
+          "enable_free_period": "Enable Free-Energy Window Thermal Banking",
+          "free_period_start": "Free Energy Period Start",
+          "free_period_end": "Free Energy Period End",
+          "peak_start": "Peak Tariff Hours Start",
+          "peak_end": "Peak Tariff Hours End",
+          "enable_overnight_heating": "Enable Overnight Heating Schedule",
+          "overnight_start": "Overnight Heating Window Start",
+          "overnight_end": "Overnight Heating Window End",
+          "overnight_use_stepped_curve": "Use Stepped Overnight Comfort Curve (19°C -> 21°C)",
+          "overnight_flat_target": "Flat Overnight Heating Target (°C)",
+          "precool_living_in_free": "Include Living Zone in Free-Period Pre-Cool",
+          "cool_living_in_peak": "Include Living Zone in Peak-Hour Cooling",
+          "high_usage_limit_kw": "Peak High Usage Shutoff Limit (kW)",
+          "pv_surplus_kw": "Solar Surplus Threshold (kW)",
+          "peak_soc_min": "Peak Minimum Battery SOC (%)",
+          "peak_soc_abundant": "Peak Abundant Battery SOC (%)",
+          "peak_allow_grid_cooling": "Allow Peak-Hour Cooling on Grid Power (no battery)",
+          "economizer_delta_c": "Economizer Outdoor-Indoor Delta (°C)"
+        }
+      }
+    }
+  }
+}

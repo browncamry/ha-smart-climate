@@ -1,0 +1,18 @@
+force_evaluate:
+  name: Force Evaluate
+  description: Immediately re-evaluate sensors and recompute/apply the optimal HVAC decision.
+
+set_temporary_override:
+  name: Set Temporary Manual Override
+  description: Pause automated HVAC control for a specified number of minutes (set 0 to resume immediately).
+  fields:
+    minutes:
+      name: Minutes
+      description: Number of minutes to hold manual control before resuming optimization (0 clears override).
+      required: true
+      default: 60
+      selector:
+        number:
+          min: 0
+          max: 720
+          unit_of_measurement: min

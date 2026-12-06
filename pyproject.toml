@@ -1,0 +1,15 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ha-smart-climate"
+version = "0.1.0"
+description = "Home Assistant custom integration for energy-aware HVAC optimization using solar PV, battery SOC, free-energy windows, economizer cooling, and air quality."
+readme = "README.md"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+pythonpath = ["."]
