@@ -15,6 +15,8 @@ from homeassistant.util import dt as dt_util
 from .const import (
     CONF_AUTOMATION_ENABLED,
     CONF_BASE_IDEAL_TEMP,
+    CONF_BATTERY_CAPACITY_KWH,
+    CONF_BATTERY_RESERVE_SOC,
     CONF_BATTERY_SOC_SENSOR,
     CONF_BEDROOM_TEMP_SENSORS,
     CONF_BEDROOM_ZONES,
@@ -42,6 +44,7 @@ from .const import (
     CONF_HIGH_USAGE_DURATION_MIN,
     CONF_HIGH_USAGE_LIMIT_KW,
     CONF_HUMIDITY_SENSORS,
+    CONF_HVAC_POWER_KW,
     CONF_HVAC_TOPOLOGY,
     CONF_LIVING_TEMP_SENSORS,
     CONF_LIVING_ZONES,
@@ -64,6 +67,8 @@ from .const import (
     CONF_PEAK_SOC_MIN,
     CONF_PEAK_START,
     CONF_PRECOOL_LIVING_IN_FREE,
+    CONF_PROJECTED_SOC_ABUNDANT,
+    CONF_PROJECTED_SOC_MIN,
     CONF_PV_POWER_SENSOR,
     CONF_PV_SURPLUS_EXIT_KW,
     CONF_PV_SURPLUS_KW,
@@ -75,6 +80,7 @@ from .const import (
     CONF_ZONE_ACTIVE_HVAC_MODE,
     DEFAULT_AUTOMATION_ENABLED,
     DEFAULT_BASE_IDEAL_TEMP,
+    DEFAULT_BATTERY_RESERVE_SOC,
     DEFAULT_COLD_ALERT_TEMP,
     DEFAULT_COOL_LIVING_IN_PEAK,
     DEFAULT_DRY_RUN,
@@ -91,6 +97,9 @@ from .const import (
     DEFAULT_GRID_INVERT_SIGN,
     DEFAULT_HIGH_USAGE_DURATION_MIN,
     DEFAULT_HIGH_USAGE_LIMIT_KW,
+    DEFAULT_HVAC_POWER_KW_DUCTED,
+    DEFAULT_HVAC_POWER_KW_MULTI,
+    DEFAULT_HVAC_POWER_KW_SINGLE,
     DEFAULT_HVAC_TOPOLOGY,
     DEFAULT_MIN_CYCLE_MINUTES,
     DEFAULT_MIN_VENT_TEMP_DAY,
@@ -109,6 +118,8 @@ from .const import (
     DEFAULT_PEAK_SOC_MIN,
     DEFAULT_PEAK_START,
     DEFAULT_PRECOOL_LIVING_IN_FREE,
+    DEFAULT_PROJECTED_SOC_ABUNDANT,
+    DEFAULT_PROJECTED_SOC_MIN,
     DEFAULT_PV_SURPLUS_EXIT_KW,
     DEFAULT_PV_SURPLUS_KW,
     DEFAULT_SCAN_INTERVAL_SECONDS,
@@ -236,6 +247,11 @@ class SmartClimateCoordinator(DataUpdateCoordinator[ClimateDecision]):
         return bool(self._merged_config().get(CONF_BATTERY_SOC_SENSOR))
 
     @property
+    def has_battery_capacity(self) -> bool:
+        cap = _to_float(self._merged_config().get(CONF_BATTERY_CAPACITY_KWH))
+        return self.has_battery and cap is not None and cap > 0.0
+
+    @property
     def has_solar(self) -> bool:
         return bool(self._merged_config().get(CONF_PV_POWER_SENSOR))
 
@@ -287,6 +303,15 @@ class SmartClimateCoordinator(DataUpdateCoordinator[ClimateDecision]):
             topology = HvacTopology(topology_raw)
         except ValueError:
             topology = HvacTopology.DUCTED_ZONES
+
+        raw_cap = _to_float(cfg.get(CONF_BATTERY_CAPACITY_KWH))
+        battery_cap_kwh = raw_cap if raw_cap is not None and raw_cap > 0.0 else None
+
+        default_hvac_kw = {
+            HvacTopology.DUCTED_ZONES: DEFAULT_HVAC_POWER_KW_DUCTED,
+            HvacTopology.SINGLE_ZONE: DEFAULT_HVAC_POWER_KW_SINGLE,
+            HvacTopology.MULTI_SPLIT: DEFAULT_HVAC_POWER_KW_MULTI,
+        }[topology]
 
         return ClimateConfig(
             hvac_topology=topology,
@@ -340,6 +365,17 @@ class SmartClimateCoordinator(DataUpdateCoordinator[ClimateDecision]):
             peak_soc_min_pct=float(cfg.get(CONF_PEAK_SOC_MIN, DEFAULT_PEAK_SOC_MIN)),
             peak_soc_abundant_pct=float(
                 cfg.get(CONF_PEAK_SOC_ABUNDANT, DEFAULT_PEAK_SOC_ABUNDANT)
+            ),
+            battery_capacity_kwh=battery_cap_kwh,
+            battery_reserve_soc_pct=float(
+                cfg.get(CONF_BATTERY_RESERVE_SOC, DEFAULT_BATTERY_RESERVE_SOC)
+            ),
+            hvac_power_kw=float(cfg.get(CONF_HVAC_POWER_KW, default_hvac_kw)),
+            projected_soc_min_pct=float(
+                cfg.get(CONF_PROJECTED_SOC_MIN, DEFAULT_PROJECTED_SOC_MIN)
+            ),
+            projected_soc_abundant_pct=float(
+                cfg.get(CONF_PROJECTED_SOC_ABUNDANT, DEFAULT_PROJECTED_SOC_ABUNDANT)
             ),
             high_usage_limit_kw=float(cfg.get(CONF_HIGH_USAGE_LIMIT_KW, DEFAULT_HIGH_USAGE_LIMIT_KW)),
             high_usage_duration_min=int(
@@ -638,6 +674,9 @@ class SmartClimateCoordinator(DataUpdateCoordinator[ClimateDecision]):
                 economizer_available=decision.economizer_available,
                 high_usage_guard_active=decision.high_usage_guard_active,
                 cold_room_alert=decision.cold_room_alert,
+                usable_battery_kwh=decision.usable_battery_kwh,
+                projected_end_of_peak_soc_pct=decision.projected_end_of_peak_soc_pct,
+                estimated_battery_hvac_runtime_h=decision.estimated_battery_hvac_runtime_h,
                 reason=f"Automation paused (would run: {decision.strategy.value})",
                 diagnostics=decision.diagnostics,
             )

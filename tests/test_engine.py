@@ -543,6 +543,103 @@ class TestSmartClimateEngine(unittest.TestCase):
         )
         self.assertEqual(dec_night.strategy, StrategyMode.IDLE)
 
+    def test_battery_capacity_small_vs_large_projected_soc(self) -> None:
+        # 1. Small 8 kWh battery at 60% SOC @ 17:00 (4h peak left) -> prudent protect!
+        small_engine = SmartClimateEngine(
+            ClimateConfig(
+                has_battery=True,
+                battery_capacity_kwh=8.0,
+                battery_reserve_soc_pct=15.0,
+                hvac_power_kw=2.5,
+            )
+        )
+        dec_small = small_engine.evaluate(
+            ClimateSnapshot(
+                now=datetime(2026, 1, 15, 17, 0),
+                zones=_zones(master=29.0, kids=29.0),
+                forecast_max_temp_c=31.0,
+                battery_soc_pct=60.0,
+                outdoor_temp_c=33.0,
+                pv_power_kw=0.0,
+            )
+        )
+        self.assertAlmostEqual(dec_small.usable_battery_kwh, 3.6)
+        self.assertLess(dec_small.projected_end_of_peak_soc_pct, 20.0)
+        self.assertEqual(dec_small.energy_tier, EnergyTier.PEAK_LOW_BATTERY)
+        self.assertEqual(dec_small.strategy, StrategyMode.PEAK_BATTERY_PROTECT)
+        self.assertEqual(dec_small.recommended_hvac_mode, "off")
+
+        # 2. Large 32 kWh battery at 50% SOC @ 18:30 (2.5h peak left) -> allows cooling!
+        large_engine = SmartClimateEngine(
+            ClimateConfig(
+                has_battery=True,
+                battery_capacity_kwh=32.0,
+                battery_reserve_soc_pct=15.0,
+                hvac_power_kw=2.5,
+            )
+        )
+        dec_large = large_engine.evaluate(
+            ClimateSnapshot(
+                now=datetime(2026, 1, 15, 18, 30),
+                zones=_zones(master=29.0, kids=25.0),
+                forecast_max_temp_c=31.0,
+                battery_soc_pct=50.0,
+                outdoor_temp_c=32.0,
+                pv_power_kw=0.0,
+            )
+        )
+        self.assertAlmostEqual(dec_large.usable_battery_kwh, 11.2)
+        self.assertGreater(dec_large.projected_end_of_peak_soc_pct, 25.0)
+        self.assertEqual(dec_large.energy_tier, EnergyTier.PEAK_MODERATE_BATTERY)
+        self.assertEqual(dec_large.strategy, StrategyMode.PEAK_BATTERY_COOL)
+        self.assertEqual(dec_large.effective_target_temp_c, 28.0)
+
+        # 3. Large 32 kWh battery at 75% SOC @ 19:00 -> abundant projected SOC, -1°C bonus!
+        dec_abundant = large_engine.evaluate(
+            ClimateSnapshot(
+                now=datetime(2026, 1, 15, 19, 0),
+                zones=_zones(master=27.6, kids=25.0),
+                forecast_max_temp_c=31.0,
+                battery_soc_pct=75.0,
+                outdoor_temp_c=31.0,
+                pv_power_kw=0.0,
+            )
+        )
+        self.assertGreaterEqual(dec_abundant.projected_end_of_peak_soc_pct, 45.0)
+        self.assertEqual(dec_abundant.energy_tier, EnergyTier.PEAK_ABUNDANT_BATTERY)
+        self.assertEqual(dec_abundant.effective_target_temp_c, 27.0)
+
+    def test_time_remaining_in_peak_scales_prudency(self) -> None:
+        # 13.5 kWh Powerwall at 50% SOC: blocked at 17:00 (4h left), allowed at 20:15 (0.75h left)
+        cfg = ClimateConfig(
+            has_battery=True,
+            battery_capacity_kwh=13.5,
+            battery_reserve_soc_pct=15.0,
+            hvac_power_kw=2.5,
+        )
+        dec_early = SmartClimateEngine(cfg).evaluate(
+            ClimateSnapshot(
+                now=datetime(2026, 1, 15, 17, 0),
+                zones=_zones(master=29.0),
+                forecast_max_temp_c=31.0,
+                battery_soc_pct=50.0,
+                outdoor_temp_c=32.0,
+            )
+        )
+        self.assertEqual(dec_early.strategy, StrategyMode.PEAK_BATTERY_PROTECT)
+
+        dec_late = SmartClimateEngine(cfg).evaluate(
+            ClimateSnapshot(
+                now=datetime(2026, 1, 15, 20, 15),
+                zones=_zones(master=29.0),
+                forecast_max_temp_c=31.0,
+                battery_soc_pct=50.0,
+                outdoor_temp_c=32.0,
+            )
+        )
+        self.assertEqual(dec_late.strategy, StrategyMode.PEAK_BATTERY_COOL)
+        self.assertEqual(dec_late.recommended_hvac_mode, "cool")
+
 
 if __name__ == "__main__":
     unittest.main()

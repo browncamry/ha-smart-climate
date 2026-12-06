@@ -6,7 +6,7 @@ from enum import StrEnum
 
 DOMAIN = "smart_climate"
 NAME = "Smart Climate Optimizer"
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 
 PLATFORMS: list[str] = ["sensor", "binary_sensor", "switch", "number"]
 
@@ -27,6 +27,11 @@ CONF_ZONE_ACTIVE_HVAC_MODE = "zone_active_hvac_mode"
 # Config entry keys - Energy & Solar
 CONF_PV_POWER_SENSOR = "pv_power_sensor"
 CONF_BATTERY_SOC_SENSOR = "battery_soc_sensor"
+CONF_BATTERY_CAPACITY_KWH = "battery_capacity_kwh"
+CONF_BATTERY_RESERVE_SOC = "battery_reserve_soc"
+CONF_HVAC_POWER_KW = "hvac_power_kw"
+CONF_PROJECTED_SOC_MIN = "projected_soc_min"
+CONF_PROJECTED_SOC_ABUNDANT = "projected_soc_abundant"
 CONF_CONSUMED_POWER_SENSOR = "consumed_power_sensor"
 CONF_GRID_IMPORT_SENSOR = "grid_import_sensor"
 CONF_GRID_INVERT_SIGN = "grid_invert_sign"
@@ -127,6 +132,12 @@ DEFAULT_PV_SURPLUS_KW = 5.0
 DEFAULT_PV_SURPLUS_EXIT_KW = 3.5
 DEFAULT_PEAK_SOC_MIN = 57.0
 DEFAULT_PEAK_SOC_ABUNDANT = 75.0
+DEFAULT_BATTERY_RESERVE_SOC = 15.0
+DEFAULT_HVAC_POWER_KW_DUCTED = 2.5
+DEFAULT_HVAC_POWER_KW_SINGLE = 1.2
+DEFAULT_HVAC_POWER_KW_MULTI = 1.8
+DEFAULT_PROJECTED_SOC_MIN = 20.0
+DEFAULT_PROJECTED_SOC_ABUNDANT = 45.0
 DEFAULT_HIGH_USAGE_LIMIT_KW = 4.0
 DEFAULT_HIGH_USAGE_DURATION_MIN = 30
 DEFAULT_TARGET_CO2_PPM = 750.0

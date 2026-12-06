@@ -25,7 +25,8 @@ Configured 100% through the Home Assistant UI (with native **Reconfigure** suppo
 2. **Free-Energy Thermal Banking** *(optional toggle)*: Pre-cools (`20 °C`) on hot forecast days (`> 24 °C`) or pre-heats (`23 °C`) on cold forecast days (`< 16 °C`), exiting cleanly at the end of the free window.
 3. **Solar Surplus Cooling & Pre-Heating**: Uses PV surplus (`≥ 5 kW`, `3.5 kW` hysteresis exit) to cool to your base comfort target (`24–25 °C`) and relaxes relative targets (`28–29 °C`) when solar drops.
 4. **Peak-Hour Battery / Tariff Protection**:
-   - *With battery*: Enforces minimum SOC reserve (`57%`) and grants a `1 °C` comfort bonus when SOC is abundant (`≥ 75%`).
+   - *With battery + capacity (kWh)*: Computes usable stored kWh, house baseload + estimated HVAC duty draw, and **Projected End-of-Peak SOC** over the remaining peak hours—automatically acting more prudently on small batteries (e.g. `8–10 kWh`) while unlocking more comfort on large batteries (`24–40 kWh`) or late in the peak window. Also exposes `Usable Battery Energy (kWh)`, `Projected End-of-Peak SOC (%)`, and `Estimated Battery HVAC Runtime (h)`.
+   - *With battery (no capacity entered)*: Falls back cleanly to static SOC thresholds (`57%` min / `75%` abundant).
    - *Without battery*: Defers peak grid cooling by default (unless late-afternoon solar surplus is active or you opt in to peak grid cooling).
 5. **Overnight Heating & Morning Warm-Up** *(optional toggle)*: Supports either a stepped comfort curve (`19 °C → 20 °C → 20.5 °C → 21 °C`) or a single flat target, plus optional living-room morning warm-up.
 6. **Free-Cooling Economizer & Smart Air Quality**: Flushes indoor heat with low-power `fan_only` whenever outdoor air is `≥ 2 °C` cooler than indoors, plus optional CO2 ventilation (`750 ppm` with hysteresis) and humidity dehumidification (`dry`, falling back to `fan_only` during peak low-battery hours).

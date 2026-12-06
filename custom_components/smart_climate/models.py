@@ -7,6 +7,7 @@ from datetime import date, datetime, time
 
 from .const import (
     DEFAULT_BASE_IDEAL_TEMP,
+    DEFAULT_BATTERY_RESERVE_SOC,
     DEFAULT_COLD_ALERT_TEMP,
     DEFAULT_COOL_LIVING_IN_PEAK,
     DEFAULT_ECONOMIZER_DELTA_C,
@@ -21,6 +22,7 @@ from .const import (
     DEFAULT_FREE_PERIOD_START,
     DEFAULT_HIGH_USAGE_DURATION_MIN,
     DEFAULT_HIGH_USAGE_LIMIT_KW,
+    DEFAULT_HVAC_POWER_KW_DUCTED,
     DEFAULT_HVAC_TOPOLOGY,
     DEFAULT_MIN_CYCLE_MINUTES,
     DEFAULT_MIN_VENT_TEMP_DAY,
@@ -39,6 +41,8 @@ from .const import (
     DEFAULT_PEAK_SOC_MIN,
     DEFAULT_PEAK_START,
     DEFAULT_PRECOOL_LIVING_IN_FREE,
+    DEFAULT_PROJECTED_SOC_ABUNDANT,
+    DEFAULT_PROJECTED_SOC_MIN,
     DEFAULT_PV_SURPLUS_EXIT_KW,
     DEFAULT_PV_SURPLUS_KW,
     DEFAULT_TARGET_CO2_PPM,
@@ -166,6 +170,11 @@ class ClimateConfig:
     pv_surplus_exit_kw: float = DEFAULT_PV_SURPLUS_EXIT_KW
     peak_soc_min_pct: float = DEFAULT_PEAK_SOC_MIN
     peak_soc_abundant_pct: float = DEFAULT_PEAK_SOC_ABUNDANT
+    battery_capacity_kwh: float | None = None  # Optional; enables kWh & projected-SOC budgeting
+    battery_reserve_soc_pct: float = DEFAULT_BATTERY_RESERVE_SOC
+    hvac_power_kw: float = DEFAULT_HVAC_POWER_KW_DUCTED
+    projected_soc_min_pct: float = DEFAULT_PROJECTED_SOC_MIN
+    projected_soc_abundant_pct: float = DEFAULT_PROJECTED_SOC_ABUNDANT
     high_usage_limit_kw: float = DEFAULT_HIGH_USAGE_LIMIT_KW
     high_usage_duration_min: int = DEFAULT_HIGH_USAGE_DURATION_MIN
 
@@ -239,6 +248,11 @@ class ClimateDecision:
     high_usage_guard_active: bool = False
     cold_room_alert: bool = False
     cycle_guard_held: bool = False
+
+    # Battery energy budgeting diagnostics (populated when battery_capacity_kwh is configured)
+    usable_battery_kwh: float | None = None
+    projected_end_of_peak_soc_pct: float | None = None
+    estimated_battery_hvac_runtime_h: float | None = None
 
     # Human-readable explanation
     reason: str = ""

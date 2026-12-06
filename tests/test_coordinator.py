@@ -26,6 +26,7 @@ install_ha_stubs(now_fn=lambda: _FIXED_NOW)
 from homeassistant.util import dt as dt_util  # noqa: E402
 
 from custom_components.smart_climate.const import (  # noqa: E402
+    CONF_BATTERY_CAPACITY_KWH,
     CONF_BATTERY_SOC_SENSOR,
     CONF_BEDROOM_ZONES,
     CONF_DAMPER_MAX_ENTITIES,
@@ -241,6 +242,22 @@ class TestSmartClimateCoordinator(unittest.TestCase):
         calls = {(d, s, data.get("entity_id"), data.get("hvac_mode")) for d, s, data in hass.services.calls}
         self.assertIn(("climate", "set_hvac_mode", "climate.bedroom_ac", "cool"), calls)
         self.assertIn(("climate", "set_hvac_mode", "climate.living_ac", "off"), calls)
+
+    def test_coordinator_exposes_battery_budget_metrics(self) -> None:
+        dt_util.now = lambda: datetime(2026, 1, 15, 18, 0)
+        hass, entry = self._setup_hass()
+        entry.data[CONF_BATTERY_CAPACITY_KWH] = 32.0
+        hass.states.set("sensor.sigen_plant_battery_state_of_charge", "60.0")
+        hass.states.set("sensor.sigen_plant_pv_power", "0.0")
+
+        coordinator = SmartClimateCoordinator(hass, entry)
+        self.assertTrue(coordinator.has_battery_capacity)
+
+        decision = _run_coro(coordinator._async_update_data())
+        self.assertAlmostEqual(decision.usable_battery_kwh, 14.4)
+        self.assertIsNotNone(decision.projected_end_of_peak_soc_pct)
+        self.assertIsNotNone(decision.estimated_battery_hvac_runtime_h)
+        self.assertGreater(decision.estimated_battery_hvac_runtime_h, 4.0)
 
 
 if __name__ == "__main__":

@@ -13,7 +13,7 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import UnitOfTemperature
+from homeassistant.const import PERCENTAGE, UnitOfEnergy, UnitOfTemperature, UnitOfTime
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -30,6 +30,7 @@ class SmartClimateSensorDescription(SensorEntityDescription):
 
     value_fn: Callable[[ClimateDecision], Any]
     attrs_fn: Callable[[SmartClimateCoordinator, ClimateDecision], dict[str, Any]] | None = None
+    enabled_fn: Callable[[SmartClimateCoordinator], bool] = lambda _c: True
 
 
 def _strategy_attrs(
@@ -106,6 +107,36 @@ SENSORS: tuple[SmartClimateSensorDescription, ...] = (
         value_fn=lambda d: d.reason[:255],
         attrs_fn=lambda _c, d: {"full_reason": d.reason},
     ),
+    SmartClimateSensorDescription(
+        key="usable_battery_energy",
+        name="Usable Battery Energy",
+        icon="mdi:battery-charging-80",
+        device_class=SensorDeviceClass.ENERGY_STORAGE,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=lambda d: d.usable_battery_kwh,
+        enabled_fn=lambda c: c.has_battery_capacity,
+    ),
+    SmartClimateSensorDescription(
+        key="projected_end_of_peak_soc",
+        name="Projected End-of-Peak SOC",
+        icon="mdi:battery-clock",
+        device_class=SensorDeviceClass.BATTERY,
+        native_unit_of_measurement=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=lambda d: d.projected_end_of_peak_soc_pct,
+        enabled_fn=lambda c: c.has_battery_capacity,
+    ),
+    SmartClimateSensorDescription(
+        key="estimated_battery_hvac_runtime",
+        name="Estimated Battery HVAC Runtime",
+        icon="mdi:timer-outline",
+        device_class=SensorDeviceClass.DURATION,
+        native_unit_of_measurement=UnitOfTime.HOURS,
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=lambda d: d.estimated_battery_hvac_runtime_h,
+        enabled_fn=lambda c: c.has_battery_capacity,
+    ),
 )
 
 
@@ -114,10 +145,12 @@ async def async_setup_entry(
     entry: ConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    """Set up Smart Climate sensors."""
+    """Set up Smart Climate sensors relevant to configured hardware."""
     coordinator: SmartClimateCoordinator = hass.data[DOMAIN][entry.entry_id]
     async_add_entities(
-        SmartClimateSensor(coordinator, entry, description) for description in SENSORS
+        SmartClimateSensor(coordinator, entry, description)
+        for description in SENSORS
+        if description.enabled_fn(coordinator)
     )
 
 

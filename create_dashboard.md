@@ -125,6 +125,13 @@ views:
             name: High Usage Guard Active
           - entity: binary_sensor.smart_climate_optimizer_overnight_cold_room_alert
             name: Overnight Cold Room Alert
+          # Optional — created automatically when Battery Capacity (kWh) is configured:
+          - entity: sensor.smart_climate_optimizer_usable_battery_energy
+            name: Usable Battery Energy
+          - entity: sensor.smart_climate_optimizer_projected_end_of_peak_soc
+            name: Projected End-of-Peak SOC
+          - entity: sensor.smart_climate_optimizer_estimated_battery_hvac_runtime
+            name: Est. HVAC Battery Runtime
 
       # 4. Live-Tunable Thresholds
       - type: entities
@@ -189,5 +196,6 @@ To visually compare Dry-Run decisions against your live system, add your own HVA
       name: Battery SOC (%)
 ```
 
-### Verify Entity IDs (If Renamed)
-If you renamed the device or created multiple entries, check your exact entity IDs at **Settings → Devices & Services → Smart Climate Optimizer → Entities** and update any matching entity names in the YAML.
+### Verify Entity IDs (Area Prefix or Renamed Device)
+- **Area prefix**: If you assigned the Smart Climate Optimizer device to an Area during setup (for example, **Office**), Home Assistant automatically prepends the area name to every entity ID (e.g., `sensor.office_smart_climate_optimizer_active_strategy`). Either leave the Area blank for this whole-house controller, or do a quick find-and-replace of `smart_climate_optimizer_` → `<area>_smart_climate_optimizer_` in the YAML above.
+- **Check exact IDs**: You can always verify entity IDs at **Settings → Devices & Services → Smart Climate Optimizer → Entities**.

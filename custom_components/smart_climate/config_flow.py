@@ -13,6 +13,8 @@ from homeassistant.helpers import selector
 
 from .const import (
     CONF_BASE_IDEAL_TEMP,
+    CONF_BATTERY_CAPACITY_KWH,
+    CONF_BATTERY_RESERVE_SOC,
     CONF_BATTERY_SOC_SENSOR,
     CONF_BEDROOM_TEMP_SENSORS,
     CONF_BEDROOM_ZONES,
@@ -35,6 +37,7 @@ from .const import (
     CONF_GRID_INVERT_SIGN,
     CONF_HIGH_USAGE_LIMIT_KW,
     CONF_HUMIDITY_SENSORS,
+    CONF_HVAC_POWER_KW,
     CONF_HVAC_TOPOLOGY,
     CONF_LIVING_TEMP_SENSORS,
     CONF_LIVING_ZONES,
@@ -50,11 +53,14 @@ from .const import (
     CONF_PEAK_SOC_MIN,
     CONF_PEAK_START,
     CONF_PRECOOL_LIVING_IN_FREE,
+    CONF_PROJECTED_SOC_ABUNDANT,
+    CONF_PROJECTED_SOC_MIN,
     CONF_PV_POWER_SENSOR,
     CONF_PV_SURPLUS_KW,
     CONF_TARGET_CO2_PPM,
     CONF_WEATHER_ENTITY,
     DEFAULT_BASE_IDEAL_TEMP,
+    DEFAULT_BATTERY_RESERVE_SOC,
     DEFAULT_COOL_LIVING_IN_PEAK,
     DEFAULT_DRY_RUN,
     DEFAULT_ECONOMIZER_DELTA_C,
@@ -66,6 +72,9 @@ from .const import (
     DEFAULT_FREE_PERIOD_START,
     DEFAULT_GRID_INVERT_SIGN,
     DEFAULT_HIGH_USAGE_LIMIT_KW,
+    DEFAULT_HVAC_POWER_KW_DUCTED,
+    DEFAULT_HVAC_POWER_KW_MULTI,
+    DEFAULT_HVAC_POWER_KW_SINGLE,
     DEFAULT_HVAC_TOPOLOGY,
     DEFAULT_OVERNIGHT_END,
     DEFAULT_OVERNIGHT_FLAT_TARGET,
@@ -77,6 +86,8 @@ from .const import (
     DEFAULT_PEAK_SOC_MIN,
     DEFAULT_PEAK_START,
     DEFAULT_PRECOOL_LIVING_IN_FREE,
+    DEFAULT_PROJECTED_SOC_ABUNDANT,
+    DEFAULT_PROJECTED_SOC_MIN,
     DEFAULT_PV_SURPLUS_KW,
     DEFAULT_TARGET_CO2_PPM,
     DOMAIN,
@@ -275,12 +286,20 @@ class SmartClimateConfigFlow(ConfigFlow, domain=DOMAIN):
             for key in (
                 CONF_PV_POWER_SENSOR,
                 CONF_BATTERY_SOC_SENSOR,
+                CONF_BATTERY_CAPACITY_KWH,
                 CONF_GRID_IMPORT_SENSOR,
                 CONF_CONSUMED_POWER_SENSOR,
             ):
                 self._data.pop(key, None)
             self._data.update(user_input)
             return await self.async_step_environment()
+
+        cap_default = self._data.get(CONF_BATTERY_CAPACITY_KWH)
+        cap_key = (
+            vol.Optional(CONF_BATTERY_CAPACITY_KWH, description={"suggested_value": cap_default})
+            if cap_default
+            else vol.Optional(CONF_BATTERY_CAPACITY_KWH)
+        )
 
         schema = vol.Schema(
             {
@@ -290,6 +309,7 @@ class SmartClimateConfigFlow(ConfigFlow, domain=DOMAIN):
                 _opt_entity_key(self._data, CONF_BATTERY_SOC_SENSOR): _entity_selector(
                     "sensor", device_class="battery"
                 ),
+                cap_key: _number_selector(0.0, 200.0, 0.5),
                 _opt_entity_key(self._data, CONF_GRID_IMPORT_SENSOR): _entity_selector(
                     "sensor", device_class="power"
                 ),
@@ -441,20 +461,62 @@ class SmartClimateConfigFlow(ConfigFlow, domain=DOMAIN):
             ] = _number_selector(0.5, 20.0, 0.5)
 
         if self._data.get(CONF_BATTERY_SOC_SENSOR):
-            fields[
-                vol.Required(
-                    CONF_PEAK_SOC_MIN,
-                    default=float(self._data.get(CONF_PEAK_SOC_MIN, DEFAULT_PEAK_SOC_MIN)),
-                )
-            ] = _number_selector(10.0, 95.0, 1.0)
-            fields[
-                vol.Required(
-                    CONF_PEAK_SOC_ABUNDANT,
-                    default=float(
-                        self._data.get(CONF_PEAK_SOC_ABUNDANT, DEFAULT_PEAK_SOC_ABUNDANT)
-                    ),
-                )
-            ] = _number_selector(20.0, 100.0, 1.0)
+            cap_val = self._data.get(CONF_BATTERY_CAPACITY_KWH)
+            has_cap = cap_val is not None and float(cap_val) > 0.0
+            if has_cap:
+                topology = self._data.get(CONF_HVAC_TOPOLOGY, DEFAULT_HVAC_TOPOLOGY)
+                default_hvac_kw = {
+                    HvacTopology.DUCTED_ZONES.value: DEFAULT_HVAC_POWER_KW_DUCTED,
+                    HvacTopology.SINGLE_ZONE.value: DEFAULT_HVAC_POWER_KW_SINGLE,
+                    HvacTopology.MULTI_SPLIT.value: DEFAULT_HVAC_POWER_KW_MULTI,
+                }.get(topology, DEFAULT_HVAC_POWER_KW_DUCTED)
+                fields[
+                    vol.Required(
+                        CONF_BATTERY_RESERVE_SOC,
+                        default=float(
+                            self._data.get(CONF_BATTERY_RESERVE_SOC, DEFAULT_BATTERY_RESERVE_SOC)
+                        ),
+                    )
+                ] = _number_selector(0.0, 50.0, 1.0)
+                fields[
+                    vol.Required(
+                        CONF_HVAC_POWER_KW,
+                        default=float(self._data.get(CONF_HVAC_POWER_KW, default_hvac_kw)),
+                    )
+                ] = _number_selector(0.3, 15.0, 0.1)
+                fields[
+                    vol.Required(
+                        CONF_PROJECTED_SOC_MIN,
+                        default=float(
+                            self._data.get(CONF_PROJECTED_SOC_MIN, DEFAULT_PROJECTED_SOC_MIN)
+                        ),
+                    )
+                ] = _number_selector(10.0, 80.0, 1.0)
+                fields[
+                    vol.Required(
+                        CONF_PROJECTED_SOC_ABUNDANT,
+                        default=float(
+                            self._data.get(
+                                CONF_PROJECTED_SOC_ABUNDANT, DEFAULT_PROJECTED_SOC_ABUNDANT
+                            )
+                        ),
+                    )
+                ] = _number_selector(20.0, 95.0, 1.0)
+            else:
+                fields[
+                    vol.Required(
+                        CONF_PEAK_SOC_MIN,
+                        default=float(self._data.get(CONF_PEAK_SOC_MIN, DEFAULT_PEAK_SOC_MIN)),
+                    )
+                ] = _number_selector(10.0, 95.0, 1.0)
+                fields[
+                    vol.Required(
+                        CONF_PEAK_SOC_ABUNDANT,
+                        default=float(
+                            self._data.get(CONF_PEAK_SOC_ABUNDANT, DEFAULT_PEAK_SOC_ABUNDANT)
+                        ),
+                    )
+                ] = _number_selector(20.0, 100.0, 1.0)
         else:
             fields[
                 vol.Required(
@@ -591,18 +653,65 @@ class SmartClimateOptionsFlow(OptionsFlow):
             ] = _number_selector(0.5, 20.0, 0.5)
 
         if current.get(CONF_BATTERY_SOC_SENSOR):
+            existing_cap = current.get(CONF_BATTERY_CAPACITY_KWH)
             fields[
-                vol.Required(
-                    CONF_PEAK_SOC_MIN,
-                    default=float(current.get(CONF_PEAK_SOC_MIN, DEFAULT_PEAK_SOC_MIN)),
+                vol.Optional(
+                    CONF_BATTERY_CAPACITY_KWH,
+                    default=float(existing_cap) if existing_cap is not None else 0.0,
                 )
-            ] = _number_selector(10.0, 95.0, 1.0)
-            fields[
-                vol.Required(
-                    CONF_PEAK_SOC_ABUNDANT,
-                    default=float(current.get(CONF_PEAK_SOC_ABUNDANT, DEFAULT_PEAK_SOC_ABUNDANT)),
-                )
-            ] = _number_selector(20.0, 100.0, 1.0)
+            ] = _number_selector(0.0, 200.0, 0.5)
+            if existing_cap is not None and float(existing_cap) > 0.0:
+                topology = current.get(CONF_HVAC_TOPOLOGY, DEFAULT_HVAC_TOPOLOGY)
+                default_hvac_kw = {
+                    HvacTopology.DUCTED_ZONES.value: DEFAULT_HVAC_POWER_KW_DUCTED,
+                    HvacTopology.SINGLE_ZONE.value: DEFAULT_HVAC_POWER_KW_SINGLE,
+                    HvacTopology.MULTI_SPLIT.value: DEFAULT_HVAC_POWER_KW_MULTI,
+                }.get(topology, DEFAULT_HVAC_POWER_KW_DUCTED)
+                fields[
+                    vol.Required(
+                        CONF_BATTERY_RESERVE_SOC,
+                        default=float(
+                            current.get(CONF_BATTERY_RESERVE_SOC, DEFAULT_BATTERY_RESERVE_SOC)
+                        ),
+                    )
+                ] = _number_selector(0.0, 50.0, 1.0)
+                fields[
+                    vol.Required(
+                        CONF_HVAC_POWER_KW,
+                        default=float(current.get(CONF_HVAC_POWER_KW, default_hvac_kw)),
+                    )
+                ] = _number_selector(0.3, 15.0, 0.1)
+                fields[
+                    vol.Required(
+                        CONF_PROJECTED_SOC_MIN,
+                        default=float(
+                            current.get(CONF_PROJECTED_SOC_MIN, DEFAULT_PROJECTED_SOC_MIN)
+                        ),
+                    )
+                ] = _number_selector(10.0, 80.0, 1.0)
+                fields[
+                    vol.Required(
+                        CONF_PROJECTED_SOC_ABUNDANT,
+                        default=float(
+                            current.get(CONF_PROJECTED_SOC_ABUNDANT, DEFAULT_PROJECTED_SOC_ABUNDANT)
+                        ),
+                    )
+                ] = _number_selector(20.0, 95.0, 1.0)
+            else:
+                fields[
+                    vol.Required(
+                        CONF_PEAK_SOC_MIN,
+                        default=float(current.get(CONF_PEAK_SOC_MIN, DEFAULT_PEAK_SOC_MIN)),
+                    )
+                ] = _number_selector(10.0, 95.0, 1.0)
+                fields[
+                    vol.Required(
+                        CONF_PEAK_SOC_ABUNDANT,
+                        default=float(
+                            current.get(CONF_PEAK_SOC_ABUNDANT, DEFAULT_PEAK_SOC_ABUNDANT)
+                        ),
+                    )
+                ] = _number_selector(20.0, 100.0, 1.0)
         else:
             fields[
                 vol.Required(

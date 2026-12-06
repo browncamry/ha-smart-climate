@@ -42,6 +42,16 @@ def in_time_window(current: time, start: time, end: time) -> bool:
     return current >= start or current < end
 
 
+def _hours_between(start: time, end: time) -> float:
+    """Return positive fractional hours from start to end, wrapping across midnight if needed."""
+    start_sec = start.hour * 3600 + start.minute * 60 + start.second
+    end_sec = end.hour * 3600 + end.minute * 60 + end.second
+    diff = end_sec - start_sec
+    if diff < 0:
+        diff += 86400
+    return diff / 3600.0
+
+
 class SmartClimateEngine:
     """Stateful decision engine for energy-efficient HVAC control."""
 
@@ -77,12 +87,18 @@ class SmartClimateEngine:
         night_quiet = in_time_window(now_t, time(0, 0), time(6, 0))
 
         solar_surplus = self._update_solar_surplus(snapshot.pv_power_kw) if cfg.has_solar else False
+        usable_kwh, projected_soc_pct, est_runtime_h = self._compute_battery_budget(
+            snapshot=snapshot,
+            peak_active=peak_active,
+        )
         energy_tier = self._classify_energy_tier(
             free_active=free_active,
             solar_surplus=solar_surplus,
             peak_active=peak_active,
             overnight_active=overnight_active,
             battery_soc=snapshot.battery_soc_pct,
+            usable_kwh=usable_kwh,
+            projected_soc=projected_soc_pct,
         )
         ideal_temp = self._calculate_ideal_temp(
             free_active=free_active,
@@ -127,11 +143,18 @@ class SmartClimateEngine:
             "economizer_available": economizer_available,
             "high_usage_guard_active": high_usage_tripped,
             "cold_room_alert": cold_alert_active,
+            "usable_battery_kwh": usable_kwh,
+            "projected_end_of_peak_soc_pct": projected_soc_pct,
+            "estimated_battery_hvac_runtime_h": est_runtime_h,
         }
         diag = {
             "hvac_topology": cfg.hvac_topology.value,
             "pv_power_kw": snapshot.pv_power_kw,
             "battery_soc_pct": snapshot.battery_soc_pct,
+            "battery_capacity_kwh": cfg.battery_capacity_kwh,
+            "usable_battery_kwh": usable_kwh,
+            "projected_end_of_peak_soc_pct": projected_soc_pct,
+            "estimated_battery_hvac_runtime_h": est_runtime_h,
             "effective_import_kw": effective_import_kw,
             "outdoor_temp_c": snapshot.outdoor_temp_c,
             "forecast_max_temp_c": snapshot.forecast_max_temp_c,
@@ -208,6 +231,8 @@ class SmartClimateEngine:
                 ideal_temp=ideal_temp,
                 max_indoor=max_indoor,
                 solar_surplus=solar_surplus,
+                usable_kwh=usable_kwh,
+                projected_soc=projected_soc_pct,
                 base_flags=base_flags,
                 diag=diag,
             )
@@ -235,6 +260,8 @@ class SmartClimateEngine:
             night_quiet=night_quiet,
             peak_active=peak_active,
             economizer_available=economizer_available,
+            usable_kwh=usable_kwh,
+            projected_soc=projected_soc_pct,
             base_flags=base_flags,
             diag=diag,
         )
@@ -478,6 +505,8 @@ class SmartClimateEngine:
         ideal_temp: float,
         max_indoor: float | None,
         solar_surplus: bool,
+        usable_kwh: float | None,
+        projected_soc: float | None,
         base_flags: dict[str, object],
         diag: dict[str, object],
     ) -> tuple[ClimateDecision | None, str | None]:
@@ -487,17 +516,17 @@ class SmartClimateEngine:
 
         # Determine whether peak cooling is permitted under battery / solar / grid policy
         if cfg.has_battery:
-            if soc is None or soc < cfg.peak_soc_min_pct:
-                soc_txt = f"{soc:.0f}%" if soc is not None else "unavailable"
-                return (
-                    None,
-                    f"Peak battery protection: SOC {soc_txt} < {cfg.peak_soc_min_pct:.0f}% minimum; deferring cooling",
-                )
-            if soc >= cfg.peak_soc_abundant_pct and ideal_temp > cfg.base_ideal_temp_c:
+            tier_status, source_desc = self._peak_battery_status(
+                soc=soc,
+                usable_kwh=usable_kwh,
+                projected_soc=projected_soc,
+            )
+            if tier_status == "low":
+                return None, source_desc
+            if tier_status == "abundant" and ideal_temp > cfg.base_ideal_temp_c:
                 effective_target = max(cfg.base_ideal_temp_c, ideal_temp - 1.0)
             else:
                 effective_target = ideal_temp
-            source_desc = f"Peak battery-backed cooling (SOC {soc:.0f}%)"
         else:
             if not solar_surplus and not cfg.peak_allow_grid_cooling:
                 return (
@@ -666,6 +695,8 @@ class SmartClimateEngine:
         night_quiet: bool,
         peak_active: bool,
         economizer_available: bool,
+        usable_kwh: float | None,
+        projected_soc: float | None,
         base_flags: dict[str, object],
         diag: dict[str, object],
     ) -> ClimateDecision | None:
@@ -745,11 +776,18 @@ class SmartClimateEngine:
             return None
 
         soc = snapshot.battery_soc_pct
-        can_run_dry = (
-            not peak_active
-            or (cfg.has_battery and (soc is None or soc >= cfg.peak_soc_min_pct))
-            or (not cfg.has_battery and cfg.peak_allow_grid_cooling)
-        )
+        if not peak_active:
+            can_run_dry = True
+        elif cfg.has_battery:
+            if soc is None:
+                can_run_dry = True
+            else:
+                tier_status, _ = self._peak_battery_status(
+                    soc=soc, usable_kwh=usable_kwh, projected_soc=projected_soc
+                )
+                can_run_dry = tier_status != "low"
+        else:
+            can_run_dry = cfg.peak_allow_grid_cooling
 
         if hum_high and can_run_dry:
             st.dry_active = True
@@ -894,6 +932,115 @@ class SmartClimateEngine:
             if temps and min(temps) < self.config.cold_alert_temp_c:
                 self.state.cold_alert_latched = True
 
+    def _compute_battery_budget(
+        self, snapshot: ClimateSnapshot, peak_active: bool
+    ) -> tuple[float | None, float | None, float | None]:
+        """Compute usable kWh, projected end-of-peak SOC %, and estimated HVAC runtime (h)."""
+        cfg = self.config
+        if (
+            not cfg.has_battery
+            or cfg.battery_capacity_kwh is None
+            or cfg.battery_capacity_kwh <= 0
+            or snapshot.battery_soc_pct is None
+        ):
+            return None, None, None
+
+        soc = snapshot.battery_soc_pct
+        cap = cfg.battery_capacity_kwh
+        usable_pct = max(0.0, soc - cfg.battery_reserve_soc_pct)
+        usable_kwh = round(cap * (usable_pct / 100.0), 2)
+
+        hvac_duty_kw = max(0.3, cfg.hvac_power_kw * 0.65)
+        if snapshot.consumed_power_kw is not None:
+            raw_base = (
+                snapshot.consumed_power_kw - hvac_duty_kw
+                if snapshot.main_hvac_mode in COMPRESSOR_MODES
+                else snapshot.consumed_power_kw
+            )
+            baseload_kw = min(max(0.4, raw_base), 2.5)
+        else:
+            baseload_kw = 0.8
+
+        pv_kw = max(0.0, snapshot.pv_power_kw or 0.0)
+        net_draw_now = baseload_kw + hvac_duty_kw - pv_kw
+        if net_draw_now <= 0.1:
+            est_runtime_h = 24.0
+        else:
+            est_runtime_h = round(min(24.0, usable_kwh / net_draw_now), 1)
+
+        now_t = snapshot.now.time()
+        if peak_active:
+            hours_left = _hours_between(now_t, cfg.peak_end)
+            avg_pv_kw = pv_kw * 0.5  # Evening solar tapers across remaining peak window
+            net_peak_kw = max(0.0, baseload_kw + hvac_duty_kw - avg_pv_kw)
+            kwh_needed = net_peak_kw * hours_left
+            projected_soc = round(max(0.0, soc - (kwh_needed / cap) * 100.0), 1)
+        elif in_time_window(now_t, time(6, 0), cfg.peak_start):
+            peak_hours = _hours_between(cfg.peak_start, cfg.peak_end)
+            kwh_needed = (baseload_kw + hvac_duty_kw) * peak_hours
+            projected_soc = round(max(0.0, soc - (kwh_needed / cap) * 100.0), 1)
+        else:
+            projected_soc = None
+
+        return usable_kwh, projected_soc, est_runtime_h
+
+    def _peak_battery_status(
+        self,
+        soc: float | None,
+        usable_kwh: float | None,
+        projected_soc: float | None,
+    ) -> tuple[str, str]:
+        """Classify peak battery headroom as 'abundant', 'moderate', or 'low'."""
+        cfg = self.config
+        if soc is None:
+            return (
+                "low",
+                f"Peak battery protection: SOC unavailable (< {cfg.peak_soc_min_pct:.0f}% min); deferring cooling",
+            )
+
+        # Capacity-aware projected SOC budgeting when battery_capacity_kwh is configured
+        if (
+            cfg.battery_capacity_kwh is not None
+            and cfg.battery_capacity_kwh > 0
+            and projected_soc is not None
+            and usable_kwh is not None
+        ):
+            min_proj = max(cfg.projected_soc_min_pct, cfg.battery_reserve_soc_pct + 5.0)
+            effective_min = (
+                min_proj - 3.0
+                if self.state.last_strategy == StrategyMode.PEAK_BATTERY_COOL
+                else min_proj
+            )
+            end_str = cfg.peak_end.strftime("%H:%M")
+            if soc <= cfg.battery_reserve_soc_pct or projected_soc < effective_min:
+                return (
+                    "low",
+                    f"Peak battery protection: {soc:.0f}% SOC ({usable_kwh:.1f} kWh usable on "
+                    f"{cfg.battery_capacity_kwh:.0f} kWh) projects {projected_soc:.0f}% at "
+                    f"{end_str} (< {min_proj:.0f}% min); deferring cooling",
+                )
+            if projected_soc >= cfg.projected_soc_abundant_pct:
+                return (
+                    "abundant",
+                    f"Peak battery-backed cooling ({soc:.0f}% SOC, {usable_kwh:.1f} kWh usable, "
+                    f"projected {projected_soc:.0f}% at {end_str})",
+                )
+            return (
+                "moderate",
+                f"Peak battery-backed cooling ({soc:.0f}% SOC, {usable_kwh:.1f} kWh usable, "
+                f"projected {projected_soc:.0f}% at {end_str})",
+            )
+
+        # Fallback: static SOC % thresholds when battery capacity is not configured
+        if soc < cfg.peak_soc_min_pct:
+            return (
+                "low",
+                f"Peak battery protection: SOC {soc:.0f}% < {cfg.peak_soc_min_pct:.0f}% minimum; deferring cooling",
+            )
+        if soc >= cfg.peak_soc_abundant_pct:
+            return "abundant", f"Peak battery-backed cooling (SOC {soc:.0f}%)"
+        return "moderate", f"Peak battery-backed cooling (SOC {soc:.0f}%)"
+
     def _classify_energy_tier(
         self,
         free_active: bool,
@@ -901,6 +1048,8 @@ class SmartClimateEngine:
         peak_active: bool,
         overnight_active: bool,
         battery_soc: float | None,
+        usable_kwh: float | None = None,
+        projected_soc: float | None = None,
     ) -> EnergyTier:
         if free_active:
             return EnergyTier.FREE_WINDOW
@@ -909,9 +1058,12 @@ class SmartClimateEngine:
         if peak_active:
             if not self.config.has_battery:
                 return EnergyTier.PEAK_GRID_ONLY
-            if battery_soc is not None and battery_soc >= self.config.peak_soc_abundant_pct:
+            status, _ = self._peak_battery_status(
+                soc=battery_soc, usable_kwh=usable_kwh, projected_soc=projected_soc
+            )
+            if status == "abundant":
                 return EnergyTier.PEAK_ABUNDANT_BATTERY
-            if battery_soc is not None and battery_soc >= self.config.peak_soc_min_pct:
+            if status == "moderate":
                 return EnergyTier.PEAK_MODERATE_BATTERY
             return EnergyTier.PEAK_LOW_BATTERY
         if overnight_active:

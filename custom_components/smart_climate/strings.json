@@ -32,6 +32,7 @@
         "data": {
           "pv_power_sensor": "Solar PV Power Sensor (W or kW)",
           "battery_soc_sensor": "Battery State of Charge Sensor (%)",
+          "battery_capacity_kwh": "Battery Usable/Rated Capacity (kWh, optional — enables projected-SOC budgeting)",
           "grid_import_sensor": "Grid Import / Net Grid Power Sensor (W or kW)",
           "grid_invert_sign": "Invert Grid Sensor Sign (enable if negative = importing)",
           "consumed_power_sensor": "House Consumed Power Sensor (W or kW)"
@@ -68,6 +69,10 @@
           "pv_surplus_kw": "Solar Surplus Threshold (kW)",
           "peak_soc_min": "Peak Minimum Battery SOC (%)",
           "peak_soc_abundant": "Peak Abundant Battery SOC (%)",
+          "battery_reserve_soc": "Battery Backup Reserve Floor (%)",
+          "hvac_power_kw": "Estimated HVAC Compressor Power (kW)",
+          "projected_soc_min": "Minimum Projected End-of-Peak SOC (%)",
+          "projected_soc_abundant": "Abundant Projected End-of-Peak SOC (%)",
           "peak_allow_grid_cooling": "Allow Peak-Hour Cooling on Grid Power (no battery)",
           "target_co2_ppm": "Target CO2 Threshold (ppm)",
           "economizer_delta_c": "Economizer Outdoor-Indoor Delta (°C)"
@@ -95,6 +100,11 @@
           "cool_living_in_peak": "Include Living Zone in Peak-Hour Cooling",
           "high_usage_limit_kw": "Peak High Usage Shutoff Limit (kW)",
           "pv_surplus_kw": "Solar Surplus Threshold (kW)",
+          "battery_capacity_kwh": "Battery Capacity (kWh, 0 = static SOC % mode)",
+          "battery_reserve_soc": "Battery Backup Reserve Floor (%)",
+          "hvac_power_kw": "Estimated HVAC Compressor Power (kW)",
+          "projected_soc_min": "Minimum Projected End-of-Peak SOC (%)",
+          "projected_soc_abundant": "Abundant Projected End-of-Peak SOC (%)",
           "peak_soc_min": "Peak Minimum Battery SOC (%)",
           "peak_soc_abundant": "Peak Abundant Battery SOC (%)",
           "peak_allow_grid_cooling": "Allow Peak-Hour Cooling on Grid Power (no battery)",
