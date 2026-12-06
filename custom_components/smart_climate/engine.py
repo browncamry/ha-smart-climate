@@ -115,6 +115,7 @@ class SmartClimateEngine:
             all_indoor_temps.append(snapshot.main_current_temp_c)
 
         max_indoor = max(all_indoor_temps) if all_indoor_temps else None
+        min_indoor = min(all_indoor_temps) if all_indoor_temps else None
         max_bedroom = max(bedroom_temps) if bedroom_temps else max_indoor
         min_bedroom = min(bedroom_temps) if bedroom_temps else (
             min(all_indoor_temps) if all_indoor_temps else None
@@ -255,6 +256,7 @@ class SmartClimateEngine:
         aq_decision = self._evaluate_economizer_and_air_quality(
             snapshot=snapshot,
             max_indoor=max_indoor,
+            min_indoor=min_indoor,
             max_bedroom=max_bedroom,
             min_vent_temp=min_vent_temp,
             night_quiet=night_quiet,
@@ -287,6 +289,18 @@ class SmartClimateEngine:
                 **base_flags,
             )
         else:
+            idle_reason = "Indoor comfort and air quality within targets; HVAC idle"
+            if (
+                economizer_available
+                and not cfg.has_fresh_air_intake
+                and snapshot.outdoor_temp_c is not None
+                and max_indoor is not None
+            ):
+                delta = max_indoor - snapshot.outdoor_temp_c
+                idle_reason += (
+                    f" (Tip: outdoor {snapshot.outdoor_temp_c:.1f}°C is {delta:.1f}°C cooler "
+                    "— open windows for free cooling)"
+                )
             decision = ClimateDecision(
                 strategy=StrategyMode.IDLE,
                 recommended_hvac_mode="off",
@@ -298,7 +312,7 @@ class SmartClimateEngine:
                     else ()
                 ),
                 damper_min_pct=0,
-                reason="Indoor comfort and air quality within targets; HVAC idle",
+                reason=idle_reason,
                 diagnostics=diag,
                 **base_flags,
             )
@@ -690,6 +704,7 @@ class SmartClimateEngine:
         self,
         snapshot: ClimateSnapshot,
         max_indoor: float | None,
+        min_indoor: float | None,
         max_bedroom: float | None,
         min_vent_temp: float,
         night_quiet: bool,
@@ -713,8 +728,8 @@ class SmartClimateEngine:
                 ZoneCommand(z.entity_id, mode, None, fan_mode=fan_mode) for z in snapshot.zones
             )
 
-        # 6a. Free-Cooling Economizer
-        if economizer_available:
+        # 6a. Free-Cooling Economizer (only drives HVAC fan if fresh-air intake damper is installed)
+        if economizer_available and cfg.has_fresh_air_intake:
             st.economizer_active = True
             st.ventilation_active = True
             st.dry_active = False
@@ -735,7 +750,7 @@ class SmartClimateEngine:
             )
         st.economizer_active = False
 
-        # 6b & 6c. CO2, Warm Room & Humidity Ventilation / Dry Mode
+        # 6b & 6c. CO2, Room Mixing & Humidity Ventilation / Dry Mode
         temp_safe_for_vent = (
             (ref_temp is not None and ref_temp > min_vent_temp)
             or (snapshot.outdoor_temp_c is not None and snapshot.outdoor_temp_c > min_vent_temp)
@@ -754,12 +769,28 @@ class SmartClimateEngine:
         co2_high = max_co2 is not None and max_co2 > co2_threshold
 
         warm_threshold = 25.5 if st.ventilation_active else 26.0
+        indoor_spread = (
+            (max_indoor - min_indoor)
+            if (max_indoor is not None and min_indoor is not None)
+            else 0.0
+        )
         outdoor_not_hotter = (
             snapshot.outdoor_temp_c is None
             or ref_temp is None
             or snapshot.outdoor_temp_c <= ref_temp
         )
-        room_warm = ref_temp is not None and ref_temp > warm_threshold and outdoor_not_hotter
+        if cfg.has_fresh_air_intake:
+            room_warm = ref_temp is not None and ref_temp > warm_threshold and outdoor_not_hotter
+        else:
+            # Recirculating systems only mix warm rooms when another zone is cooler
+            # and outdoor/attic isn't hotter than indoors
+            spread_threshold = 1.5 if st.ventilation_active else 2.5
+            room_warm = (
+                ref_temp is not None
+                and ref_temp > warm_threshold
+                and indoor_spread >= spread_threshold
+                and outdoor_not_hotter
+            )
 
         max_hum = max(snapshot.humidity_readings_pct) if snapshot.humidity_readings_pct else None
         hum_target = (
@@ -813,7 +844,13 @@ class SmartClimateEngine:
         if co2_high and max_co2 is not None:
             triggers.append(f"CO2 {max_co2:.0f} ppm > {cfg.target_co2_ppm:.0f}")
         if room_warm and ref_temp is not None:
-            triggers.append(f"room temp {ref_temp:.1f}°C > 26°C")
+            if cfg.has_fresh_air_intake:
+                triggers.append(f"room temp {ref_temp:.1f}°C > 26°C")
+            else:
+                triggers.append(
+                    f"recirculating balance ({indoor_spread:.1f}°C spread: "
+                    f"{min_indoor:.1f}°C -> {ref_temp:.1f}°C)"
+                )
         if hum_high and max_hum is not None:
             triggers.append(f"humidity {max_hum:.0f}% (fan fallback during peak)")
 

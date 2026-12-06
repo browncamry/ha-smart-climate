@@ -6,7 +6,7 @@ from enum import StrEnum
 
 DOMAIN = "smart_climate"
 NAME = "Smart Climate Optimizer"
-VERSION = "0.3.0"
+VERSION = "0.3.1"
 
 PLATFORMS: list[str] = ["sensor", "binary_sensor", "switch", "number"]
 
@@ -48,6 +48,7 @@ CONF_LIVING_TEMP_SENSORS = "living_temp_sensors"
 # Config entry keys - Control & Feature Toggles
 CONF_DRY_RUN = "dry_run"
 CONF_AUTOMATION_ENABLED = "automation_enabled"
+CONF_HAS_FRESH_AIR_INTAKE = "has_fresh_air_intake"
 CONF_ENABLE_FREE_PERIOD = "enable_free_period"
 CONF_ENABLE_OVERNIGHT_HEATING = "enable_overnight_heating"
 CONF_OVERNIGHT_USE_STEPPED_CURVE = "overnight_use_stepped_curve"
@@ -105,6 +106,7 @@ DEFAULT_HVAC_TOPOLOGY = HvacTopology.DUCTED_ZONES.value
 DEFAULT_ZONE_ACTIVE_HVAC_MODE = "auto_detect"  # Picks heat_cool if zone supports it, else master mode
 DEFAULT_DRY_RUN = True  # Safe default: observe/advise before active control
 DEFAULT_AUTOMATION_ENABLED = True
+DEFAULT_HAS_FRESH_AIR_INTAKE = False  # Most residential ducted/split HVACs are recirculating
 DEFAULT_ENABLE_FREE_PERIOD = True
 DEFAULT_ENABLE_OVERNIGHT_HEATING = True
 DEFAULT_OVERNIGHT_USE_STEPPED_CURVE = True

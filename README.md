@@ -29,7 +29,9 @@ Configured 100% through the Home Assistant UI (with native **Reconfigure** suppo
    - *With battery (no capacity entered)*: Falls back cleanly to static SOC thresholds (`57%` min / `75%` abundant).
    - *Without battery*: Defers peak grid cooling by default (unless late-afternoon solar surplus is active or you opt in to peak grid cooling).
 5. **Overnight Heating & Morning Warm-Up** *(optional toggle)*: Supports either a stepped comfort curve (`19 °C → 20 °C → 20.5 °C → 21 °C`) or a single flat target, plus optional living-room morning warm-up.
-6. **Free-Cooling Economizer & Smart Air Quality**: Flushes indoor heat with low-power `fan_only` whenever outdoor air is `≥ 2 °C` cooler than indoors, plus optional CO2 ventilation (`750 ppm` with hysteresis) and humidity dehumidification (`dry`, falling back to `fan_only` during peak low-battery hours).
+6. **Free-Cooling Economizer & Smart Air Quality**:
+   - *Fresh-Air / Economizer Intake enabled*: Automatically runs low-power `fan_only` with dampers open whenever outdoor air is `≥ 2 °C` cooler than indoors.
+   - *Recirculating Systems (default)*: Keeps `Economizer Free Cooling Available` active as an **"Open Windows" advisory** without spinning the fan unnecessarily; only runs automatic `fan_only` when CO2 exceeds target (`750 ppm`), when indoor zones have a large temperature spread (`≥ 2.5 °C` mixing cooler air into hot rooms), or as a peak low-battery fallback for humidity (`dry` runs normally off-peak).
 
 ## Installation
 

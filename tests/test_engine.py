@@ -283,22 +283,52 @@ class TestSmartClimateEngine(unittest.TestCase):
         self.assertEqual(dec4.strategy, StrategyMode.IDLE)
         self.assertEqual(dec4.recommended_hvac_mode, "off")
 
-    def test_economizer_free_cooling(self) -> None:
-        engine = SmartClimateEngine(ClimateConfig())
-        # Indoor 26°C, outdoor alfresco 21°C (5°C cooler, >= 18°C min vent) -> economizer fan_only
-        dec = engine.evaluate(
+    def test_economizer_free_cooling_fresh_air_vs_recirculating(self) -> None:
+        # 1. With fresh-air / economy-cycle intake damper -> runs fan_only automatically
+        fresh_engine = SmartClimateEngine(ClimateConfig(has_fresh_air_intake=True))
+        dec_fresh = fresh_engine.evaluate(
             ClimateSnapshot(
                 now=datetime(2026, 1, 15, 19, 30),
                 zones=_zones(master=26.0, kids=25.5, living=25.0),
                 outdoor_temp_c=21.0,
                 forecast_max_temp_c=30.0,
-                battery_soc_pct=40.0,  # Low battery, so compressor is blocked, economizer shines!
+                battery_soc_pct=40.0,
             )
         )
-        self.assertTrue(dec.economizer_available)
-        self.assertEqual(dec.strategy, StrategyMode.ECONOMIZER_FREE_COOL)
-        self.assertEqual(dec.recommended_hvac_mode, "fan_only")
-        self.assertEqual(dec.damper_max_pct, 80)
+        self.assertTrue(dec_fresh.economizer_available)
+        self.assertEqual(dec_fresh.strategy, StrategyMode.ECONOMIZER_FREE_COOL)
+        self.assertEqual(dec_fresh.recommended_hvac_mode, "fan_only")
+        self.assertEqual(dec_fresh.damper_max_pct, 80)
+
+        # 2. Recirculating system (default) with uniform warm rooms & low CO2 -> stays IDLE
+        #    with economizer_available=True and 'open windows' tip (does not waste fan power)
+        recirc_engine = SmartClimateEngine(ClimateConfig(has_fresh_air_intake=False))
+        dec_recirc = recirc_engine.evaluate(
+            ClimateSnapshot(
+                now=datetime(2026, 1, 15, 21, 30),
+                zones=_zones(master=26.6, kids=26.2, living=26.0),
+                outdoor_temp_c=22.8,
+                co2_readings_ppm=[520.0],
+                forecast_max_temp_c=30.0,
+            )
+        )
+        self.assertTrue(dec_recirc.economizer_available)
+        self.assertEqual(dec_recirc.strategy, StrategyMode.IDLE)
+        self.assertEqual(dec_recirc.recommended_hvac_mode, "off")
+        self.assertIn("open windows", dec_recirc.reason.lower())
+
+        # 3. Recirculating system with large indoor spread (27°C bedroom vs 23.5°C living) -> mixes
+        dec_mix = recirc_engine.evaluate(
+            ClimateSnapshot(
+                now=datetime(2026, 1, 15, 21, 45),
+                zones=_zones(master=27.0, kids=26.5, living=23.5),
+                outdoor_temp_c=22.8,
+                co2_readings_ppm=[520.0],
+            )
+        )
+        self.assertEqual(dec_mix.strategy, StrategyMode.AIR_QUALITY_VENT)
+        self.assertEqual(dec_mix.recommended_hvac_mode, "fan_only")
+        self.assertIn("recirculating balance", dec_mix.reason.lower())
 
     def test_air_quality_co2_hysteresis_and_peak_dry_fallback(self) -> None:
         engine = SmartClimateEngine(ClimateConfig())

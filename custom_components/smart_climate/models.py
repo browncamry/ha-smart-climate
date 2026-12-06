@@ -20,6 +20,7 @@ from .const import (
     DEFAULT_FREE_HEAT_TARGET,
     DEFAULT_FREE_PERIOD_END,
     DEFAULT_FREE_PERIOD_START,
+    DEFAULT_HAS_FRESH_AIR_INTAKE,
     DEFAULT_HIGH_USAGE_DURATION_MIN,
     DEFAULT_HIGH_USAGE_LIMIT_KW,
     DEFAULT_HVAC_POWER_KW_DUCTED,
@@ -138,6 +139,7 @@ class ClimateConfig:
     has_solar: bool = True
 
     # Feature toggles
+    has_fresh_air_intake: bool = DEFAULT_HAS_FRESH_AIR_INTAKE
     enable_free_period: bool = DEFAULT_ENABLE_FREE_PERIOD
     enable_overnight_heating: bool = DEFAULT_ENABLE_OVERNIGHT_HEATING
     overnight_use_stepped_curve: bool = DEFAULT_OVERNIGHT_USE_STEPPED_CURVE

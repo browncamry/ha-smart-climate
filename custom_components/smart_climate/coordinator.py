@@ -41,6 +41,7 @@ from .const import (
     CONF_FREE_PERIOD_START,
     CONF_GRID_IMPORT_SENSOR,
     CONF_GRID_INVERT_SIGN,
+    CONF_HAS_FRESH_AIR_INTAKE,
     CONF_HIGH_USAGE_DURATION_MIN,
     CONF_HIGH_USAGE_LIMIT_KW,
     CONF_HUMIDITY_SENSORS,
@@ -95,6 +96,7 @@ from .const import (
     DEFAULT_FREE_PERIOD_END,
     DEFAULT_FREE_PERIOD_START,
     DEFAULT_GRID_INVERT_SIGN,
+    DEFAULT_HAS_FRESH_AIR_INTAKE,
     DEFAULT_HIGH_USAGE_DURATION_MIN,
     DEFAULT_HIGH_USAGE_LIMIT_KW,
     DEFAULT_HVAC_POWER_KW_DUCTED,
@@ -320,6 +322,9 @@ class SmartClimateCoordinator(DataUpdateCoordinator[ClimateDecision]):
             ),
             has_battery=bool(cfg.get(CONF_BATTERY_SOC_SENSOR)),
             has_solar=bool(cfg.get(CONF_PV_POWER_SENSOR)),
+            has_fresh_air_intake=bool(
+                cfg.get(CONF_HAS_FRESH_AIR_INTAKE, DEFAULT_HAS_FRESH_AIR_INTAKE)
+            ),
             enable_free_period=bool(cfg.get(CONF_ENABLE_FREE_PERIOD, DEFAULT_ENABLE_FREE_PERIOD)),
             enable_overnight_heating=bool(
                 cfg.get(CONF_ENABLE_OVERNIGHT_HEATING, DEFAULT_ENABLE_OVERNIGHT_HEATING)

@@ -139,8 +139,10 @@ views:
         entities:
           - entity: number.smart_climate_optimizer_base_ideal_temperature
             name: Base Ideal Temperature
-          - entity: number.smart_climate_optimizer_peak_battery_soc_reserve
-            name: Peak Battery SOC Reserve
+          # Use Projected End-of-Peak SOC Floor when Battery Capacity (kWh) is set;
+          # otherwise use number.smart_climate_optimizer_peak_battery_soc_reserve:
+          - entity: number.smart_climate_optimizer_projected_end_of_peak_soc_floor
+            name: Projected End-of-Peak SOC Floor
           - entity: number.smart_climate_optimizer_solar_surplus_threshold
             name: Solar Surplus Threshold
           - entity: number.smart_climate_optimizer_free_period_pre_cool_target
@@ -172,7 +174,8 @@ views:
 ### Optional Entities You Didn't Configure
 Smart Climate Optimizer only creates entities for features/sensors you configured during setup. If you see **"Entity not available"** on a row (for example, if you don't have CO2 sensors, a battery, or a free-energy period), edit that card and remove the unused row:
 
-- No battery → remove `number.smart_climate_optimizer_peak_battery_soc_reserve`
+- No battery → remove `number.smart_climate_optimizer_projected_end_of_peak_soc_floor` (or `peak_battery_soc_reserve`) and the 3 battery budget sensors
+- Battery without capacity (static SOC % mode) → replace `number.smart_climate_optimizer_projected_end_of_peak_soc_floor` with `number.smart_climate_optimizer_peak_battery_soc_reserve` and remove the 3 battery budget sensors
 - No solar PV → remove `binary_sensor.smart_climate_optimizer_solar_surplus_active` and `number.smart_climate_optimizer_solar_surplus_threshold`
 - No free-energy window → remove `binary_sensor.smart_climate_optimizer_free_energy_period_active` and the two `free_period_*` number entities
 - No CO2 sensors → remove `number.smart_climate_optimizer_target_co2_threshold`

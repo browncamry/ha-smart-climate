@@ -35,6 +35,7 @@ from .const import (
     CONF_FREE_PERIOD_START,
     CONF_GRID_IMPORT_SENSOR,
     CONF_GRID_INVERT_SIGN,
+    CONF_HAS_FRESH_AIR_INTAKE,
     CONF_HIGH_USAGE_LIMIT_KW,
     CONF_HUMIDITY_SENSORS,
     CONF_HVAC_POWER_KW,
@@ -71,6 +72,7 @@ from .const import (
     DEFAULT_FREE_PERIOD_END,
     DEFAULT_FREE_PERIOD_START,
     DEFAULT_GRID_INVERT_SIGN,
+    DEFAULT_HAS_FRESH_AIR_INTAKE,
     DEFAULT_HIGH_USAGE_LIMIT_KW,
     DEFAULT_HVAC_POWER_KW_DUCTED,
     DEFAULT_HVAC_POWER_KW_MULTI,
@@ -186,6 +188,12 @@ class SmartClimateConfigFlow(ConfigFlow, domain=DOMAIN):
                         mode=selector.SelectSelectorMode.DROPDOWN,
                     )
                 ),
+                vol.Required(
+                    CONF_HAS_FRESH_AIR_INTAKE,
+                    default=bool(
+                        self._data.get(CONF_HAS_FRESH_AIR_INTAKE, DEFAULT_HAS_FRESH_AIR_INTAKE)
+                    ),
+                ): selector.BooleanSelector(),
                 vol.Required(
                     CONF_ENABLE_FREE_PERIOD,
                     default=bool(
@@ -568,6 +576,10 @@ class SmartClimateOptionsFlow(OptionsFlow):
 
         current = {**self._entry.data, **self._entry.options}
         fields: dict[Any, Any] = {
+            vol.Required(
+                CONF_HAS_FRESH_AIR_INTAKE,
+                default=bool(current.get(CONF_HAS_FRESH_AIR_INTAKE, DEFAULT_HAS_FRESH_AIR_INTAKE)),
+            ): selector.BooleanSelector(),
             vol.Required(
                 CONF_ENABLE_FREE_PERIOD,
                 default=bool(current.get(CONF_ENABLE_FREE_PERIOD, DEFAULT_ENABLE_FREE_PERIOD)),

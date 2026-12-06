@@ -9,6 +9,7 @@
         "description": "Choose your HVAC architecture and optional tariff/heating features. Starts safely in Dry-Run mode by default so you can verify decisions before enabling active control.",
         "data": {
           "hvac_topology": "HVAC System Type",
+          "has_fresh_air_intake": "Has Fresh-Air / Economizer Intake Damper (leave OFF for recirculating systems)",
           "enable_free_period": "Enable Free-Energy Window Thermal Banking",
           "enable_overnight_heating": "Enable Overnight Heating Schedule",
           "dry_run": "Start in Dry-Run Mode (Advise Only)"
@@ -86,6 +87,7 @@
         "title": "Smart Climate Optimizer Settings",
         "description": "Adjust energy windows, battery/grid policies, and optimization thresholds.",
         "data": {
+          "has_fresh_air_intake": "Has Fresh-Air / Economizer Intake Damper (leave OFF for recirculating systems)",
           "enable_free_period": "Enable Free-Energy Window Thermal Banking",
           "free_period_start": "Free Energy Period Start",
           "free_period_end": "Free Energy Period End",
