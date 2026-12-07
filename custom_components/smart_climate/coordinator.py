@@ -31,6 +31,7 @@ from .const import (
     CONF_ECONOMIZER_DELTA_C,
     CONF_ECONOMIZER_TRIGGER_TEMP,
     CONF_ENABLE_FREE_PERIOD,
+    CONF_ENABLE_MORNING_WARMUP,
     CONF_ENABLE_OVERNIGHT_HEATING,
     CONF_FORECAST_MAX_SENSOR,
     CONF_FREE_COOL_FORECAST_THRESHOLD,
@@ -50,7 +51,8 @@ from .const import (
     CONF_LIVING_TEMP_SENSORS,
     CONF_LIVING_ZONES,
     CONF_MAIN_CLIMATE,
-    CONF_MIN_CYCLE_MINUTES,
+    CONF_MIN_OFF_MINUTES,
+    CONF_MIN_RUN_MINUTES,
     CONF_MIN_VENT_TEMP_DAY,
     CONF_MIN_VENT_TEMP_NIGHT,
     CONF_MORNING_WARMUP_END,
@@ -88,6 +90,7 @@ from .const import (
     DEFAULT_ECONOMIZER_DELTA_C,
     DEFAULT_ECONOMIZER_TRIGGER_TEMP,
     DEFAULT_ENABLE_FREE_PERIOD,
+    DEFAULT_ENABLE_MORNING_WARMUP,
     DEFAULT_ENABLE_OVERNIGHT_HEATING,
     DEFAULT_FREE_COOL_FORECAST_THRESHOLD,
     DEFAULT_FREE_COOL_TARGET,
@@ -103,7 +106,8 @@ from .const import (
     DEFAULT_HVAC_POWER_KW_MULTI,
     DEFAULT_HVAC_POWER_KW_SINGLE,
     DEFAULT_HVAC_TOPOLOGY,
-    DEFAULT_MIN_CYCLE_MINUTES,
+    DEFAULT_MIN_OFF_MINUTES,
+    DEFAULT_MIN_RUN_MINUTES,
     DEFAULT_MIN_VENT_TEMP_DAY,
     DEFAULT_MIN_VENT_TEMP_NIGHT,
     DEFAULT_MORNING_WARMUP_END,
@@ -329,6 +333,9 @@ class SmartClimateCoordinator(DataUpdateCoordinator[ClimateDecision]):
             enable_overnight_heating=bool(
                 cfg.get(CONF_ENABLE_OVERNIGHT_HEATING, DEFAULT_ENABLE_OVERNIGHT_HEATING)
             ),
+            enable_morning_warmup=bool(
+                cfg.get(CONF_ENABLE_MORNING_WARMUP, DEFAULT_ENABLE_MORNING_WARMUP)
+            ),
             overnight_use_stepped_curve=bool(
                 cfg.get(CONF_OVERNIGHT_USE_STEPPED_CURVE, DEFAULT_OVERNIGHT_USE_STEPPED_CURVE)
             ),
@@ -402,7 +409,8 @@ class SmartClimateCoordinator(DataUpdateCoordinator[ClimateDecision]):
             ),
             economizer_delta_c=float(cfg.get(CONF_ECONOMIZER_DELTA_C, DEFAULT_ECONOMIZER_DELTA_C)),
             temp_hysteresis_c=float(cfg.get(CONF_TEMP_HYSTERESIS, DEFAULT_TEMP_HYSTERESIS)),
-            min_cycle_minutes=int(cfg.get(CONF_MIN_CYCLE_MINUTES, DEFAULT_MIN_CYCLE_MINUTES)),
+            min_run_minutes=int(cfg.get(CONF_MIN_RUN_MINUTES, DEFAULT_MIN_RUN_MINUTES)),
+            min_off_minutes=int(cfg.get(CONF_MIN_OFF_MINUTES, DEFAULT_MIN_OFF_MINUTES)),
             cold_alert_temp_c=float(cfg.get(CONF_COLD_ALERT_TEMP, DEFAULT_COLD_ALERT_TEMP)),
             morning_warmup_trigger_c=float(
                 cfg.get(CONF_MORNING_WARMUP_TRIGGER, DEFAULT_MORNING_WARMUP_TRIGGER)

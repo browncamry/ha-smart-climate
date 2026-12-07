@@ -27,6 +27,7 @@ from .const import (
     CONF_DRY_RUN,
     CONF_ECONOMIZER_DELTA_C,
     CONF_ENABLE_FREE_PERIOD,
+    CONF_ENABLE_MORNING_WARMUP,
     CONF_ENABLE_OVERNIGHT_HEATING,
     CONF_FORECAST_MAX_SENSOR,
     CONF_FREE_COOL_TARGET,
@@ -43,6 +44,8 @@ from .const import (
     CONF_LIVING_TEMP_SENSORS,
     CONF_LIVING_ZONES,
     CONF_MAIN_CLIMATE,
+    CONF_MIN_OFF_MINUTES,
+    CONF_MIN_RUN_MINUTES,
     CONF_OUTDOOR_TEMP_SENSOR,
     CONF_OVERNIGHT_END,
     CONF_OVERNIGHT_FLAT_TARGET,
@@ -66,6 +69,7 @@ from .const import (
     DEFAULT_DRY_RUN,
     DEFAULT_ECONOMIZER_DELTA_C,
     DEFAULT_ENABLE_FREE_PERIOD,
+    DEFAULT_ENABLE_MORNING_WARMUP,
     DEFAULT_ENABLE_OVERNIGHT_HEATING,
     DEFAULT_FREE_COOL_TARGET,
     DEFAULT_FREE_HEAT_TARGET,
@@ -78,6 +82,8 @@ from .const import (
     DEFAULT_HVAC_POWER_KW_MULTI,
     DEFAULT_HVAC_POWER_KW_SINGLE,
     DEFAULT_HVAC_TOPOLOGY,
+    DEFAULT_MIN_OFF_MINUTES,
+    DEFAULT_MIN_RUN_MINUTES,
     DEFAULT_OVERNIGHT_END,
     DEFAULT_OVERNIGHT_FLAT_TARGET,
     DEFAULT_OVERNIGHT_START,
@@ -459,6 +465,17 @@ class SmartClimateConfigFlow(ConfigFlow, domain=DOMAIN):
                     ),
                 )
             ] = _number_selector(16.0, 24.0, 0.5)
+            if self._data.get(CONF_LIVING_ZONES) or self._data.get(CONF_LIVING_TEMP_SENSORS):
+                fields[
+                    vol.Required(
+                        CONF_ENABLE_MORNING_WARMUP,
+                        default=bool(
+                            self._data.get(
+                                CONF_ENABLE_MORNING_WARMUP, DEFAULT_ENABLE_MORNING_WARMUP
+                            )
+                        ),
+                    )
+                ] = selector.BooleanSelector()
 
         if self._data.get(CONF_PV_POWER_SENSOR):
             fields[
@@ -555,6 +572,19 @@ class SmartClimateConfigFlow(ConfigFlow, domain=DOMAIN):
                 )
             ] = _number_selector(0.5, 6.0, 0.5)
 
+        fields[
+            vol.Required(
+                CONF_MIN_RUN_MINUTES,
+                default=int(self._data.get(CONF_MIN_RUN_MINUTES, DEFAULT_MIN_RUN_MINUTES)),
+            )
+        ] = _number_selector(0, 120, 5)
+        fields[
+            vol.Required(
+                CONF_MIN_OFF_MINUTES,
+                default=int(self._data.get(CONF_MIN_OFF_MINUTES, DEFAULT_MIN_OFF_MINUTES)),
+            )
+        ] = _number_selector(0, 60, 5)
+
         return self.async_show_form(step_id="schedule", data_schema=vol.Schema(fields))
 
     @staticmethod
@@ -629,6 +659,16 @@ class SmartClimateOptionsFlow(OptionsFlow):
                 ),
             ): _number_selector(16.0, 24.0, 0.5),
         }
+
+        if current.get(CONF_LIVING_ZONES) or current.get(CONF_LIVING_TEMP_SENSORS):
+            fields[
+                vol.Required(
+                    CONF_ENABLE_MORNING_WARMUP,
+                    default=bool(
+                        current.get(CONF_ENABLE_MORNING_WARMUP, DEFAULT_ENABLE_MORNING_WARMUP)
+                    ),
+                )
+            ] = selector.BooleanSelector()
 
         if current.get(CONF_LIVING_ZONES):
             fields[
@@ -741,5 +781,18 @@ class SmartClimateOptionsFlow(OptionsFlow):
                     default=float(current.get(CONF_ECONOMIZER_DELTA_C, DEFAULT_ECONOMIZER_DELTA_C)),
                 )
             ] = _number_selector(0.5, 6.0, 0.5)
+
+        fields[
+            vol.Required(
+                CONF_MIN_RUN_MINUTES,
+                default=int(current.get(CONF_MIN_RUN_MINUTES, DEFAULT_MIN_RUN_MINUTES)),
+            )
+        ] = _number_selector(0, 120, 5)
+        fields[
+            vol.Required(
+                CONF_MIN_OFF_MINUTES,
+                default=int(current.get(CONF_MIN_OFF_MINUTES, DEFAULT_MIN_OFF_MINUTES)),
+            )
+        ] = _number_selector(0, 60, 5)
 
         return self.async_show_form(step_id="init", data_schema=vol.Schema(fields))

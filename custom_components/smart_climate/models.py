@@ -13,6 +13,7 @@ from .const import (
     DEFAULT_ECONOMIZER_DELTA_C,
     DEFAULT_ECONOMIZER_TRIGGER_TEMP,
     DEFAULT_ENABLE_FREE_PERIOD,
+    DEFAULT_ENABLE_MORNING_WARMUP,
     DEFAULT_ENABLE_OVERNIGHT_HEATING,
     DEFAULT_FREE_COOL_FORECAST_THRESHOLD,
     DEFAULT_FREE_COOL_TARGET,
@@ -26,6 +27,8 @@ from .const import (
     DEFAULT_HVAC_POWER_KW_DUCTED,
     DEFAULT_HVAC_TOPOLOGY,
     DEFAULT_MIN_CYCLE_MINUTES,
+    DEFAULT_MIN_OFF_MINUTES,
+    DEFAULT_MIN_RUN_MINUTES,
     DEFAULT_MIN_VENT_TEMP_DAY,
     DEFAULT_MIN_VENT_TEMP_NIGHT,
     DEFAULT_MORNING_WARMUP_END,
@@ -142,6 +145,7 @@ class ClimateConfig:
     has_fresh_air_intake: bool = DEFAULT_HAS_FRESH_AIR_INTAKE
     enable_free_period: bool = DEFAULT_ENABLE_FREE_PERIOD
     enable_overnight_heating: bool = DEFAULT_ENABLE_OVERNIGHT_HEATING
+    enable_morning_warmup: bool = DEFAULT_ENABLE_MORNING_WARMUP
     overnight_use_stepped_curve: bool = DEFAULT_OVERNIGHT_USE_STEPPED_CURVE
     overnight_flat_target_c: float = DEFAULT_OVERNIGHT_FLAT_TARGET
     peak_allow_grid_cooling: bool = DEFAULT_PEAK_ALLOW_GRID_COOLING
@@ -193,7 +197,9 @@ class ClimateConfig:
 
     # Control dynamics
     temp_hysteresis_c: float = DEFAULT_TEMP_HYSTERESIS
-    min_cycle_minutes: int = DEFAULT_MIN_CYCLE_MINUTES
+    min_run_minutes: int = DEFAULT_MIN_RUN_MINUTES
+    min_off_minutes: int = DEFAULT_MIN_OFF_MINUTES
+    min_cycle_minutes: int | None = None  # Legacy override if explicitly passed
 
     # Overnight & alerts
     overnight_steps: tuple[OvernightHeatStep, ...] = DEFAULT_OVERNIGHT_STEPS
@@ -209,6 +215,7 @@ class EngineState:
     last_strategy: StrategyMode = StrategyMode.IDLE
     last_commanded_hvac_mode: str | None = None
     last_mode_change_at: datetime | None = None
+    last_active_zone_ids: tuple[str, ...] = ()
     high_usage_since: datetime | None = None
     solar_surplus_active: bool = False
     ventilation_active: bool = False

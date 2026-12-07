@@ -200,7 +200,7 @@ class SmartClimateEngine:
                 diagnostics=diag,
                 **base_flags,
             )
-            return self._finalize(decision, now, bypass_cycle_guard=True)
+            return self._finalize(decision, snapshot, bypass_cycle_guard=True)
 
         # 5. Priority 2: Free Energy Period Thermal Banking
         if free_active:
@@ -210,7 +210,7 @@ class SmartClimateEngine:
                 diag=diag,
             )
             if free_decision is not None:
-                return self._finalize(free_decision, now, bypass_cycle_guard=True)
+                return self._finalize(free_decision, snapshot, bypass_cycle_guard=True)
 
         # 6. Priority 3: Solar Surplus Cooling / Pre-Heating (non-peak, non-overnight)
         if solar_surplus and not peak_active and not overnight_active:
@@ -222,7 +222,7 @@ class SmartClimateEngine:
                 diag=diag,
             )
             if solar_decision is not None:
-                return self._finalize(solar_decision, now)
+                return self._finalize(solar_decision, snapshot)
 
         # 7. Priority 4: Peak-Hour Battery/Grid-Aware Cooling
         peak_blocked_reason: str | None = None
@@ -238,7 +238,7 @@ class SmartClimateEngine:
                 diag=diag,
             )
             if peak_decision is not None:
-                return self._finalize(peak_decision, now)
+                return self._finalize(peak_decision, snapshot)
 
         # 8. Priority 5: Overnight Stepped/Flat Heating & 5 AM Living Warm-Up
         if overnight_active and cfg.enable_overnight_heating:
@@ -250,7 +250,7 @@ class SmartClimateEngine:
                 diag=diag,
             )
             if heat_decision is not None:
-                return self._finalize(heat_decision, now)
+                return self._finalize(heat_decision, snapshot)
 
         # 9. Priority 6: Free-Cooling Economizer, Dehumidification (dry), & Air Quality Vent
         aq_decision = self._evaluate_economizer_and_air_quality(
@@ -268,7 +268,7 @@ class SmartClimateEngine:
             diag=diag,
         )
         if aq_decision is not None:
-            return self._finalize(aq_decision, now)
+            return self._finalize(aq_decision, snapshot)
 
         # 10. Default Idle / Peak Protection
         if peak_blocked_reason is not None and max_bedroom is not None and max_bedroom > ideal_temp:
@@ -318,7 +318,7 @@ class SmartClimateEngine:
             )
 
         exiting_timed_window = st.last_strategy in TIMED_WINDOW_STRATEGIES
-        return self._finalize(decision, now, bypass_cycle_guard=exiting_timed_window)
+        return self._finalize(decision, snapshot, bypass_cycle_guard=exiting_timed_window)
 
     # ------------------------------------------------------------------
     # Sub-evaluators
@@ -631,7 +631,9 @@ class SmartClimateEngine:
             bed_threshold = step_target + hyst if was_heating_bedrooms else step_target
             bedroom_needs_heat = min_bedroom < bed_threshold
 
-        in_warmup = in_time_window(now_t, cfg.morning_warmup_start, cfg.morning_warmup_end)
+        in_warmup = cfg.enable_morning_warmup and in_time_window(
+            now_t, cfg.morning_warmup_start, cfg.morning_warmup_end
+        )
         was_warmup = st.last_strategy == StrategyMode.MORNING_WARMUP
         living_needs_heat = False
         if in_warmup and min_living is not None:
@@ -882,42 +884,160 @@ class SmartClimateEngine:
             return desired_main_mode
         return "heat_cool"
 
+    @staticmethod
+    def _round_half_c(temp_c: float) -> float:
+        """Round temperature to nearest 0.5°C for clean thermostat setpoints."""
+        return round(temp_c * 2.0) / 2.0
+
+    def _build_coast_targets(
+        self, snapshot: ClimateSnapshot, prev_mode: str
+    ) -> tuple[float | None, tuple[ZoneCommand, ...]]:
+        """Build low-energy coasting commands setting target temp = current room temp."""
+        cfg = self.config
+        st = self.state
+
+        all_temps = (
+            self._collect_temps(snapshot, role="bedroom")
+            + self._collect_temps(snapshot, role="living")
+        )
+        if snapshot.main_current_temp_c is not None:
+            all_temps.append(snapshot.main_current_temp_c)
+        fallback_temp = (
+            self._round_half_c(sum(all_temps) / len(all_temps)) if all_temps else None
+        )
+
+        if cfg.hvac_topology == HvacTopology.SINGLE_ZONE or not snapshot.zones:
+            base = (
+                self._round_half_c(snapshot.main_current_temp_c)
+                if snapshot.main_current_temp_c is not None
+                else fallback_temp
+            )
+            return base, ()
+
+        active_set = set(st.last_active_zone_ids)
+        if not active_set:
+            active_set = {z.entity_id for z in snapshot.zones if z.role == "bedroom"} or {
+                z.entity_id for z in snapshot.zones
+            }
+
+        zone_cmds: list[ZoneCommand] = []
+        active_temps: list[float] = []
+        for z in snapshot.zones:
+            if z.entity_id in active_set:
+                z_temp = (
+                    self._round_half_c(z.current_temp_c)
+                    if z.current_temp_c is not None
+                    else fallback_temp
+                )
+                if z_temp is not None:
+                    active_temps.append(z_temp)
+                zone_cmds.append(
+                    ZoneCommand(
+                        z.entity_id,
+                        self._resolve_zone_mode(z, prev_mode),
+                        z_temp,
+                        fan_mode="low" if cfg.hvac_topology == HvacTopology.MULTI_SPLIT else None,
+                    )
+                )
+            else:
+                zone_cmds.append(ZoneCommand(z.entity_id, "off", None))
+
+        effective_target = (
+            self._round_half_c(sum(active_temps) / len(active_temps))
+            if active_temps
+            else fallback_temp
+        )
+        return effective_target, tuple(zone_cmds)
+
     def _finalize(
         self,
         decision: ClimateDecision,
-        now: datetime,
+        snapshot: ClimateSnapshot,
         bypass_cycle_guard: bool = False,
     ) -> ClimateDecision:
-        """Apply anti-short-cycling protection and commit state transitions."""
+        """Apply min-run coasting (target=current temp) and min-off cooldown to reduce cycling."""
         st = self.state
+        cfg = self.config
+        now = snapshot.now
         prev_mode = st.last_commanded_hvac_mode
         new_mode = decision.recommended_hvac_mode
+
+        min_run = (
+            cfg.min_cycle_minutes if cfg.min_cycle_minutes is not None else cfg.min_run_minutes
+        )
+        min_off = (
+            cfg.min_cycle_minutes if cfg.min_cycle_minutes is not None else cfg.min_off_minutes
+        )
 
         if (
             not bypass_cycle_guard
             and prev_mode is not None
             and prev_mode != new_mode
-            and (prev_mode in COMPRESSOR_MODES or new_mode in COMPRESSOR_MODES)
             and st.last_mode_change_at is not None
-            and (now - st.last_mode_change_at) < timedelta(minutes=self.config.min_cycle_minutes)
         ):
-            remaining = self.config.min_cycle_minutes - int(
-                (now - st.last_mode_change_at).total_seconds() // 60
-            )
-            return replace(
-                decision,
-                recommended_hvac_mode=prev_mode,
-                cycle_guard_held=True,
-                reason=(
-                    f"{decision.reason} [Cycle guard: holding '{prev_mode}' for "
-                    f"~{max(1, remaining)} more min]"
-                ),
-            )
+            elapsed = now - st.last_mode_change_at
+
+            # 1. Minimum ON time: when turning off/fan from active cool/heat before min_run_minutes,
+            #    keep HVAC on and coast at current room temperature to minimize inverter draw.
+            if prev_mode in ("cool", "heat") and new_mode not in ("cool", "heat"):
+                if elapsed < timedelta(minutes=min_run):
+                    remaining = max(1, min_run - int(elapsed.total_seconds() // 60))
+                    coast_temp, coast_zones = self._build_coast_targets(snapshot, prev_mode)
+                    temp_txt = f"{coast_temp:.1f}°C" if coast_temp is not None else "current temp"
+                    return replace(
+                        decision,
+                        recommended_hvac_mode=prev_mode,
+                        recommended_fan_mode="low",
+                        effective_target_temp_c=coast_temp,
+                        zone_commands=coast_zones,
+                        cycle_guard_held=True,
+                        reason=(
+                            f"Min-run coasting: holding '{prev_mode}' at current temp ({temp_txt}) "
+                            f"for ~{remaining} more min to reduce on/off cycles [{decision.reason}]"
+                        ),
+                    )
+
+            # 2. Minimum ON time for 'dry' (uses min_off window since dry cannot coast by setpoint)
+            if prev_mode == "dry" and new_mode not in COMPRESSOR_MODES:
+                if elapsed < timedelta(minutes=min_off):
+                    remaining = max(1, min_off - int(elapsed.total_seconds() // 60))
+                    return replace(
+                        decision,
+                        recommended_hvac_mode=prev_mode,
+                        cycle_guard_held=True,
+                        reason=(
+                            f"Min-run guard: holding 'dry' for ~{remaining} more min "
+                            f"[{decision.reason}]"
+                        ),
+                    )
+
+            # 3. Minimum OFF cooldown: avoid restarting a compressor right after shutting off
+            if prev_mode not in COMPRESSOR_MODES and new_mode in COMPRESSOR_MODES:
+                if elapsed < timedelta(minutes=min_off):
+                    remaining = max(1, min_off - int(elapsed.total_seconds() // 60))
+                    held_zones = (
+                        self._all_zones_off(snapshot.zones) if prev_mode == "off" else ()
+                    )
+                    return replace(
+                        decision,
+                        recommended_hvac_mode=prev_mode,
+                        recommended_fan_mode=None if prev_mode == "off" else decision.recommended_fan_mode,
+                        effective_target_temp_c=None,
+                        zone_commands=held_zones,
+                        cycle_guard_held=True,
+                        reason=(
+                            f"Min-off cooldown: holding '{prev_mode}' for ~{remaining} more min "
+                            f"to reduce HVAC on/off cycles [{decision.reason}]"
+                        ),
+                    )
 
         if prev_mode != new_mode:
             st.last_mode_change_at = now
         st.last_commanded_hvac_mode = new_mode
         st.last_strategy = decision.strategy
+        active_ids = tuple(z.entity_id for z in decision.zone_commands if z.hvac_mode != "off")
+        if active_ids:
+            st.last_active_zone_ids = active_ids
         return decision
 
     def _update_solar_surplus(self, pv_power_kw: float | None) -> bool:

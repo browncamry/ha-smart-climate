@@ -283,6 +283,17 @@ class TestSmartClimateEngine(unittest.TestCase):
         self.assertEqual(dec4.strategy, StrategyMode.IDLE)
         self.assertEqual(dec4.recommended_hvac_mode, "off")
 
+        # Morning living warm-up disabled via config -> stays IDLE at 05:10 even if living is 17°C
+        engine_no_warmup = SmartClimateEngine(ClimateConfig(enable_morning_warmup=False))
+        dec5 = engine_no_warmup.evaluate(
+            ClimateSnapshot(
+                now=datetime(2026, 7, 11, 5, 10),
+                zones=_zones(master=22.0, kids=22.0, living=17.0),
+            )
+        )
+        self.assertEqual(dec5.strategy, StrategyMode.IDLE)
+        self.assertEqual(dec5.recommended_hvac_mode, "off")
+
     def test_economizer_free_cooling_fresh_air_vs_recirculating(self) -> None:
         # 1. With fresh-air / economy-cycle intake damper -> runs fan_only automatically
         fresh_engine = SmartClimateEngine(ClimateConfig(has_fresh_air_intake=True))
@@ -449,6 +460,82 @@ class TestSmartClimateEngine(unittest.TestCase):
         )
         self.assertEqual(dec_ov.strategy, StrategyMode.MANUAL_OVERRIDE)
         self.assertEqual(dec_ov.recommended_hvac_mode, "cool")
+
+    def test_min_run_30min_coasting_at_current_temp_and_min_off_cooldown(self) -> None:
+        # Default: min_run_minutes=30, min_off_minutes=15
+        engine = SmartClimateEngine(ClimateConfig())
+        t0 = datetime(2026, 1, 15, 10, 0)
+
+        # 10:00 -> Solar surplus cools master zone (26.2°C -> 24.0°C); kids/living stay off
+        dec1 = engine.evaluate(
+            ClimateSnapshot(
+                now=t0,
+                zones=_zones(master=26.2, kids=22.5, living=22.5),
+                forecast_max_temp_c=30.0,
+                pv_power_kw=6.0,
+            )
+        )
+        self.assertEqual(dec1.recommended_hvac_mode, "cool")
+        self.assertEqual(dec1.effective_target_temp_c, 24.0)
+
+        # 10:12 (12 min < 30 min) -> PV drops, engine wants off, but holds 'cool' and
+        # coasts active master zone at its current temp (24.6°C -> rounded 24.5°C) on low fan!
+        dec_coast = engine.evaluate(
+            ClimateSnapshot(
+                now=t0 + timedelta(minutes=12),
+                zones=_zones(master=24.6, kids=22.5, living=22.5),
+                forecast_max_temp_c=30.0,
+                pv_power_kw=1.0,
+            )
+        )
+        self.assertTrue(dec_coast.cycle_guard_held)
+        self.assertEqual(dec_coast.recommended_hvac_mode, "cool")
+        self.assertEqual(dec_coast.recommended_fan_mode, "low")
+        self.assertEqual(dec_coast.effective_target_temp_c, 24.5)
+        self.assertIn("Min-run coasting", dec_coast.reason)
+        cmd_map = {c.entity_id: c for c in dec_coast.zone_commands}
+        self.assertEqual(cmd_map["climate.master_leisur"].hvac_mode, "heat_cool")
+        self.assertEqual(cmd_map["climate.master_leisur"].target_temp_c, 24.5)
+        self.assertEqual(cmd_map["climate.m_js_rooms"].hvac_mode, "off")
+        self.assertEqual(cmd_map["climate.living"].hvac_mode, "off")
+
+        # 10:31 (31 min >= 30 min) -> cleanly turns off
+        dec_off = engine.evaluate(
+            ClimateSnapshot(
+                now=t0 + timedelta(minutes=31),
+                zones=_zones(master=24.6, kids=22.5, living=22.5),
+                forecast_max_temp_c=30.0,
+                pv_power_kw=1.0,
+            )
+        )
+        self.assertFalse(dec_off.cycle_guard_held)
+        self.assertEqual(dec_off.recommended_hvac_mode, "off")
+
+        # 10:38 (7 min after off < 15 min min_off) -> PV spikes back, held OFF by min-off cooldown
+        dec_cooldown = engine.evaluate(
+            ClimateSnapshot(
+                now=t0 + timedelta(minutes=38),
+                zones=_zones(master=26.0, kids=22.5, living=22.5),
+                forecast_max_temp_c=30.0,
+                pv_power_kw=6.5,
+            )
+        )
+        self.assertTrue(dec_cooldown.cycle_guard_held)
+        self.assertEqual(dec_cooldown.recommended_hvac_mode, "off")
+        self.assertIn("Min-off cooldown", dec_cooldown.reason)
+
+        # 10:47 (16 min after off >= 15 min) -> allowed to turn cool back ON
+        dec_restart = engine.evaluate(
+            ClimateSnapshot(
+                now=t0 + timedelta(minutes=47),
+                zones=_zones(master=26.0, kids=22.5, living=22.5),
+                forecast_max_temp_c=30.0,
+                pv_power_kw=6.5,
+            )
+        )
+        self.assertFalse(dec_restart.cycle_guard_held)
+        self.assertEqual(dec_restart.recommended_hvac_mode, "cool")
+        self.assertEqual(dec_restart.effective_target_temp_c, 24.0)
 
     def test_cold_room_overnight_alert_latch_and_reset(self) -> None:
         engine = SmartClimateEngine(ClimateConfig(cold_alert_temp_c=22.0))

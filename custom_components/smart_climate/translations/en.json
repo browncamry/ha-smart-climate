@@ -67,6 +67,7 @@
           "overnight_end": "Overnight Heating Window End",
           "overnight_use_stepped_curve": "Use Stepped Overnight Comfort Curve (19°C -> 21°C)",
           "overnight_flat_target": "Flat Overnight Heating Target (°C, if stepped curve off)",
+          "enable_morning_warmup": "Enable 5 AM Living Room Warm-Up",
           "pv_surplus_kw": "Solar Surplus Threshold (kW)",
           "peak_soc_min": "Peak Minimum Battery SOC (%)",
           "peak_soc_abundant": "Peak Abundant Battery SOC (%)",
@@ -76,7 +77,9 @@
           "projected_soc_abundant": "Abundant Projected End-of-Peak SOC (%)",
           "peak_allow_grid_cooling": "Allow Peak-Hour Cooling on Grid Power (no battery)",
           "target_co2_ppm": "Target CO2 Threshold (ppm)",
-          "economizer_delta_c": "Economizer Outdoor-Indoor Delta (°C)"
+          "economizer_delta_c": "Economizer Outdoor-Indoor Delta (°C)",
+          "min_run_minutes": "Minimum HVAC On-Time Before Turning Off (min, coasts at current temp)",
+          "min_off_minutes": "Minimum HVAC Off Cooldown Before Restarting (min)"
         }
       }
     }
@@ -98,6 +101,7 @@
           "overnight_end": "Overnight Heating Window End",
           "overnight_use_stepped_curve": "Use Stepped Overnight Comfort Curve (19°C -> 21°C)",
           "overnight_flat_target": "Flat Overnight Heating Target (°C)",
+          "enable_morning_warmup": "Enable 5 AM Living Room Warm-Up",
           "precool_living_in_free": "Include Living Zone in Free-Period Pre-Cool",
           "cool_living_in_peak": "Include Living Zone in Peak-Hour Cooling",
           "high_usage_limit_kw": "Peak High Usage Shutoff Limit (kW)",
@@ -110,7 +114,9 @@
           "peak_soc_min": "Peak Minimum Battery SOC (%)",
           "peak_soc_abundant": "Peak Abundant Battery SOC (%)",
           "peak_allow_grid_cooling": "Allow Peak-Hour Cooling on Grid Power (no battery)",
-          "economizer_delta_c": "Economizer Outdoor-Indoor Delta (°C)"
+          "economizer_delta_c": "Economizer Outdoor-Indoor Delta (°C)",
+          "min_run_minutes": "Minimum HVAC On-Time Before Turning Off (min, coasts at current temp)",
+          "min_off_minutes": "Minimum HVAC Off Cooldown Before Restarting (min)"
         }
       }
     }

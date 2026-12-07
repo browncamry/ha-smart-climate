@@ -6,7 +6,7 @@ from enum import StrEnum
 
 DOMAIN = "smart_climate"
 NAME = "Smart Climate Optimizer"
-VERSION = "0.3.1"
+VERSION = "0.4.0"
 
 PLATFORMS: list[str] = ["sensor", "binary_sensor", "switch", "number"]
 
@@ -51,6 +51,7 @@ CONF_AUTOMATION_ENABLED = "automation_enabled"
 CONF_HAS_FRESH_AIR_INTAKE = "has_fresh_air_intake"
 CONF_ENABLE_FREE_PERIOD = "enable_free_period"
 CONF_ENABLE_OVERNIGHT_HEATING = "enable_overnight_heating"
+CONF_ENABLE_MORNING_WARMUP = "enable_morning_warmup"
 CONF_OVERNIGHT_USE_STEPPED_CURVE = "overnight_use_stepped_curve"
 CONF_OVERNIGHT_FLAT_TARGET = "overnight_flat_target"
 CONF_PEAK_ALLOW_GRID_COOLING = "peak_allow_grid_cooling"
@@ -87,7 +88,9 @@ CONF_MIN_VENT_TEMP_NIGHT = "min_vent_temp_night"
 CONF_ECONOMIZER_TRIGGER_TEMP = "economizer_trigger_temp"
 CONF_ECONOMIZER_DELTA_C = "economizer_delta_c"
 CONF_TEMP_HYSTERESIS = "temp_hysteresis"
-CONF_MIN_CYCLE_MINUTES = "min_cycle_minutes"
+CONF_MIN_RUN_MINUTES = "min_run_minutes"
+CONF_MIN_OFF_MINUTES = "min_off_minutes"
+CONF_MIN_CYCLE_MINUTES = "min_cycle_minutes"  # Legacy alias
 CONF_COLD_ALERT_TEMP = "cold_alert_temp"
 CONF_MORNING_WARMUP_TRIGGER = "morning_warmup_trigger"
 CONF_MORNING_WARMUP_TARGET = "morning_warmup_target"
@@ -109,6 +112,7 @@ DEFAULT_AUTOMATION_ENABLED = True
 DEFAULT_HAS_FRESH_AIR_INTAKE = False  # Most residential ducted/split HVACs are recirculating
 DEFAULT_ENABLE_FREE_PERIOD = True
 DEFAULT_ENABLE_OVERNIGHT_HEATING = True
+DEFAULT_ENABLE_MORNING_WARMUP = True
 DEFAULT_OVERNIGHT_USE_STEPPED_CURVE = True
 DEFAULT_OVERNIGHT_FLAT_TARGET = 20.0
 DEFAULT_PEAK_ALLOW_GRID_COOLING = False
@@ -150,7 +154,9 @@ DEFAULT_MIN_VENT_TEMP_NIGHT = 20.0
 DEFAULT_ECONOMIZER_TRIGGER_TEMP = 24.5
 DEFAULT_ECONOMIZER_DELTA_C = 2.0
 DEFAULT_TEMP_HYSTERESIS = 0.5
-DEFAULT_MIN_CYCLE_MINUTES = 10
+DEFAULT_MIN_RUN_MINUTES = 30
+DEFAULT_MIN_OFF_MINUTES = 15
+DEFAULT_MIN_CYCLE_MINUTES = 15
 DEFAULT_COLD_ALERT_TEMP = 22.0
 DEFAULT_MORNING_WARMUP_TRIGGER = 18.0
 DEFAULT_MORNING_WARMUP_TARGET = 20.0

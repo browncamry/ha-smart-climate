@@ -32,6 +32,7 @@ Configured 100% through the Home Assistant UI (with native **Reconfigure** suppo
 6. **Free-Cooling Economizer & Smart Air Quality**:
    - *Fresh-Air / Economizer Intake enabled*: Automatically runs low-power `fan_only` with dampers open whenever outdoor air is `≥ 2 °C` cooler than indoors.
    - *Recirculating Systems (default)*: Keeps `Economizer Free Cooling Available` active as an **"Open Windows" advisory** without spinning the fan unnecessarily; only runs automatic `fan_only` when CO2 exceeds target (`750 ppm`), when indoor zones have a large temperature spread (`≥ 2.5 °C` mixing cooler air into hot rooms), or as a peak low-battery fallback for humidity (`dry` runs normally off-peak).
+7. **Inverter-Friendly Anti-Short-Cycling**: Once turned on in `cool`/`heat`, holds HVAC on for a configurable **minimum run time (`30 min` default)**—and if demand ends early, **coasts at the current room temperature** (rounded to `0.5 °C`, on `low` fan) so the inverter ramps down to minimum draw instead of repeatedly cycling off/on. Also enforces a **minimum off cooldown (`15 min` default)** before restarting (safely bypassed for peak high-usage shutoffs and tariff window boundaries).
 
 ## Installation
 
