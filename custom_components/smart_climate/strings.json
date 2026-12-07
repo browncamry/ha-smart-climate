@@ -78,6 +78,9 @@
           "peak_allow_grid_cooling": "Allow Peak-Hour Cooling on Grid Power (no battery)",
           "target_co2_ppm": "Target CO2 Threshold (ppm)",
           "economizer_delta_c": "Economizer Outdoor-Indoor Delta (°C)",
+          "vent_damper_mild_pct": "Ventilation Damper Opening % (Mild Rooms <= 23°C)",
+          "vent_damper_warm_pct": "Ventilation Damper Opening % (Warm Rooms > 23°C)",
+          "vent_max_fan_mode": "Maximum Ventilation Fan Speed",
           "min_run_minutes": "Minimum HVAC On-Time Before Turning Off (min, coasts at current temp)",
           "min_off_minutes": "Minimum HVAC Off Cooldown Before Restarting (min)"
         }
@@ -115,6 +118,9 @@
           "peak_soc_abundant": "Peak Abundant Battery SOC (%)",
           "peak_allow_grid_cooling": "Allow Peak-Hour Cooling on Grid Power (no battery)",
           "economizer_delta_c": "Economizer Outdoor-Indoor Delta (°C)",
+          "vent_damper_mild_pct": "Ventilation Damper Opening % (Mild Rooms <= 23°C)",
+          "vent_damper_warm_pct": "Ventilation Damper Opening % (Warm Rooms > 23°C)",
+          "vent_max_fan_mode": "Maximum Ventilation Fan Speed",
           "min_run_minutes": "Minimum HVAC On-Time Before Turning Off (min, coasts at current temp)",
           "min_off_minutes": "Minimum HVAC Off Cooldown Before Restarting (min)"
         }

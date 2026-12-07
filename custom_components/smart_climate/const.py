@@ -6,7 +6,7 @@ from enum import StrEnum
 
 DOMAIN = "smart_climate"
 NAME = "Smart Climate Optimizer"
-VERSION = "0.4.1"
+VERSION = "0.4.2"
 
 PLATFORMS: list[str] = ["sensor", "binary_sensor", "switch", "number"]
 
@@ -85,6 +85,9 @@ CONF_TARGET_HUMIDITY_HOT = "target_humidity_hot"
 CONF_TARGET_HUMIDITY_MILD = "target_humidity_mild"
 CONF_MIN_VENT_TEMP_DAY = "min_vent_temp_day"
 CONF_MIN_VENT_TEMP_NIGHT = "min_vent_temp_night"
+CONF_VENT_DAMPER_MILD_PCT = "vent_damper_mild_pct"
+CONF_VENT_DAMPER_WARM_PCT = "vent_damper_warm_pct"
+CONF_VENT_MAX_FAN_MODE = "vent_max_fan_mode"
 CONF_ECONOMIZER_TRIGGER_TEMP = "economizer_trigger_temp"
 CONF_ECONOMIZER_DELTA_C = "economizer_delta_c"
 CONF_TEMP_HYSTERESIS = "temp_hysteresis"
@@ -151,6 +154,9 @@ DEFAULT_TARGET_HUMIDITY_HOT = 55.0
 DEFAULT_TARGET_HUMIDITY_MILD = 60.0
 DEFAULT_MIN_VENT_TEMP_DAY = 18.0
 DEFAULT_MIN_VENT_TEMP_NIGHT = 20.0
+DEFAULT_VENT_DAMPER_MILD_PCT = 80
+DEFAULT_VENT_DAMPER_WARM_PCT = 100
+DEFAULT_VENT_MAX_FAN_MODE = "high"
 DEFAULT_ECONOMIZER_TRIGGER_TEMP = 24.5
 DEFAULT_ECONOMIZER_DELTA_C = 2.0
 DEFAULT_TEMP_HYSTERESIS = 0.5

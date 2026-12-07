@@ -79,6 +79,9 @@ from .const import (
     CONF_TARGET_HUMIDITY_HOT,
     CONF_TARGET_HUMIDITY_MILD,
     CONF_TEMP_HYSTERESIS,
+    CONF_VENT_DAMPER_MILD_PCT,
+    CONF_VENT_DAMPER_WARM_PCT,
+    CONF_VENT_MAX_FAN_MODE,
     CONF_WEATHER_ENTITY,
     CONF_ZONE_ACTIVE_HVAC_MODE,
     DEFAULT_AUTOMATION_ENABLED,
@@ -133,6 +136,9 @@ from .const import (
     DEFAULT_TARGET_HUMIDITY_HOT,
     DEFAULT_TARGET_HUMIDITY_MILD,
     DEFAULT_TEMP_HYSTERESIS,
+    DEFAULT_VENT_DAMPER_MILD_PCT,
+    DEFAULT_VENT_DAMPER_WARM_PCT,
+    DEFAULT_VENT_MAX_FAN_MODE,
     DEFAULT_ZONE_ACTIVE_HVAC_MODE,
     DOMAIN,
     HvacTopology,
@@ -404,6 +410,13 @@ class SmartClimateCoordinator(DataUpdateCoordinator[ClimateDecision]):
             min_vent_temp_night_c=float(
                 cfg.get(CONF_MIN_VENT_TEMP_NIGHT, DEFAULT_MIN_VENT_TEMP_NIGHT)
             ),
+            vent_damper_mild_pct=int(
+                cfg.get(CONF_VENT_DAMPER_MILD_PCT, DEFAULT_VENT_DAMPER_MILD_PCT)
+            ),
+            vent_damper_warm_pct=int(
+                cfg.get(CONF_VENT_DAMPER_WARM_PCT, DEFAULT_VENT_DAMPER_WARM_PCT)
+            ),
+            vent_max_fan_mode=str(cfg.get(CONF_VENT_MAX_FAN_MODE, DEFAULT_VENT_MAX_FAN_MODE)),
             economizer_trigger_temp_c=float(
                 cfg.get(CONF_ECONOMIZER_TRIGGER_TEMP, DEFAULT_ECONOMIZER_TRIGGER_TEMP)
             ),

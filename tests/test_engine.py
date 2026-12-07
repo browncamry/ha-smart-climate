@@ -309,7 +309,7 @@ class TestSmartClimateEngine(unittest.TestCase):
         self.assertTrue(dec_fresh.economizer_available)
         self.assertEqual(dec_fresh.strategy, StrategyMode.ECONOMIZER_FREE_COOL)
         self.assertEqual(dec_fresh.recommended_hvac_mode, "fan_only")
-        self.assertEqual(dec_fresh.damper_max_pct, 80)
+        self.assertEqual(dec_fresh.damper_max_pct, 100)
 
         # 2. Recirculating system (default) with uniform warm rooms & low CO2 -> stays IDLE
         #    with economizer_available=True and 'open windows' tip (does not waste fan power)
@@ -340,6 +340,36 @@ class TestSmartClimateEngine(unittest.TestCase):
         self.assertEqual(dec_mix.strategy, StrategyMode.AIR_QUALITY_VENT)
         self.assertEqual(dec_mix.recommended_hvac_mode, "fan_only")
         self.assertIn("recirculating balance", dec_mix.reason.lower())
+
+        # 4. Custom damper percentages & max ventilation fan cap for duct pressure safety
+        capped_engine = SmartClimateEngine(
+            ClimateConfig(
+                vent_damper_mild_pct=70,
+                vent_damper_warm_pct=90,
+                vent_max_fan_mode="low",
+            )
+        )
+        dec_capped = capped_engine.evaluate(
+            ClimateSnapshot(
+                now=datetime(2026, 3, 10, 15, 0),
+                zones=_zones(master=28.0, kids=27.5),
+                co2_readings_ppm=[900.0],
+                outdoor_temp_c=24.0,
+            )
+        )
+        self.assertEqual(dec_capped.strategy, StrategyMode.AIR_QUALITY_VENT)
+        self.assertEqual(dec_capped.recommended_fan_mode, "low")
+        self.assertEqual(dec_capped.damper_max_pct, 90)
+
+        dec_mild = capped_engine.evaluate(
+            ClimateSnapshot(
+                now=datetime(2026, 3, 10, 15, 30),
+                zones=_zones(master=22.0, kids=22.0),
+                co2_readings_ppm=[900.0],
+                outdoor_temp_c=21.0,
+            )
+        )
+        self.assertEqual(dec_mild.damper_max_pct, 70)
 
     def test_air_quality_co2_hysteresis_and_peak_dry_fallback(self) -> None:
         engine = SmartClimateEngine(ClimateConfig())

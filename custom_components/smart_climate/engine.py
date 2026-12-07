@@ -852,8 +852,16 @@ class SmartClimateEngine:
         cfg = self.config
         st = self.state
         ref_temp = max_bedroom if max_bedroom is not None else max_indoor
-        fan_mode = self._select_vent_fan_mode(ref_temp, night_quiet=night_quiet)
-        damper_max = 80 if (ref_temp is not None and ref_temp > 23.0) else 60
+        fan_mode = self._select_vent_fan_mode(
+            ref_temp,
+            night_quiet=night_quiet,
+            max_fan_mode=cfg.vent_max_fan_mode,
+        )
+        damper_max = (
+            cfg.vent_damper_warm_pct
+            if (ref_temp is not None and ref_temp > 23.0)
+            else cfg.vent_damper_mild_pct
+        )
 
         def _multi_split_cmds(mode: str) -> tuple[ZoneCommand, ...]:
             if cfg.hvac_topology != HvacTopology.MULTI_SPLIT:
@@ -874,7 +882,7 @@ class SmartClimateEngine:
                 recommended_fan_mode=fan_mode,
                 effective_target_temp_c=None,
                 zone_commands=_multi_split_cmds("fan_only"),
-                damper_max_pct=80,
+                damper_max_pct=cfg.vent_damper_warm_pct,
                 reason=(
                     f"Free-cooling economizer: outdoor {snapshot.outdoor_temp_c:.1f}°C is "
                     f"{delta:.1f}°C cooler than indoor {max_indoor:.1f}°C"
@@ -1412,15 +1420,27 @@ class SmartClimateEngine:
         return None
 
     @staticmethod
-    def _select_vent_fan_mode(ref_temp: float | None, night_quiet: bool) -> str:
+    def _select_vent_fan_mode(
+        ref_temp: float | None,
+        night_quiet: bool,
+        max_fan_mode: str = "high",
+    ) -> str:
         temp = ref_temp if ref_temp is not None else 23.0
         if night_quiet:
             if temp > 28.0:
-                return "medium"
-            if temp > 25.0:
-                return "auto"
-            return "low"
-        return "high" if temp > 27.0 else "auto"
+                desired = "medium"
+            elif temp > 25.0:
+                desired = "auto"
+            else:
+                desired = "low"
+        else:
+            desired = "high" if temp > 27.0 else "auto"
+
+        rank = {"low": 1, "medium": 2, "auto": 3, "high": 4}
+        cap = max_fan_mode.lower() if max_fan_mode else "high"
+        if cap in rank and rank[desired] > rank[cap]:
+            return cap
+        return desired
 
     @staticmethod
     def _collect_temps(snapshot: ClimateSnapshot, role: str) -> list[float]:

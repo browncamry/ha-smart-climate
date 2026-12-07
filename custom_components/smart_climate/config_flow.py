@@ -62,6 +62,9 @@ from .const import (
     CONF_PV_POWER_SENSOR,
     CONF_PV_SURPLUS_KW,
     CONF_TARGET_CO2_PPM,
+    CONF_VENT_DAMPER_MILD_PCT,
+    CONF_VENT_DAMPER_WARM_PCT,
+    CONF_VENT_MAX_FAN_MODE,
     CONF_WEATHER_ENTITY,
     DEFAULT_BASE_IDEAL_TEMP,
     DEFAULT_BATTERY_RESERVE_SOC,
@@ -98,6 +101,9 @@ from .const import (
     DEFAULT_PROJECTED_SOC_MIN,
     DEFAULT_PV_SURPLUS_KW,
     DEFAULT_TARGET_CO2_PPM,
+    DEFAULT_VENT_DAMPER_MILD_PCT,
+    DEFAULT_VENT_DAMPER_WARM_PCT,
+    DEFAULT_VENT_MAX_FAN_MODE,
     DOMAIN,
     HvacTopology,
     NAME,
@@ -128,6 +134,20 @@ def _number_selector(min_val: float, max_val: float, step: float = 0.5) -> selec
 
 def _time_selector() -> selector.TimeSelector:
     return selector.TimeSelector()
+
+
+def _fan_cap_selector() -> selector.SelectSelector:
+    return selector.SelectSelector(
+        selector.SelectSelectorConfig(
+            options=[
+                selector.SelectOptionDict(value="low", label="Low (quietest / lowest static pressure)"),
+                selector.SelectOptionDict(value="medium", label="Medium"),
+                selector.SelectOptionDict(value="auto", label="Auto"),
+                selector.SelectOptionDict(value="high", label="High (maximum airflow)"),
+            ],
+            mode=selector.SelectSelectorMode.DROPDOWN,
+        )
+    )
 
 
 def _time_default(data: dict[str, Any], key: str, fallback: str) -> str:
@@ -572,6 +592,30 @@ class SmartClimateConfigFlow(ConfigFlow, domain=DOMAIN):
                 )
             ] = _number_selector(0.5, 6.0, 0.5)
 
+        if self._data.get(CONF_DAMPER_MAX_ENTITIES) or self._data.get(CONF_DAMPER_COVER_ENTITIES):
+            fields[
+                vol.Required(
+                    CONF_VENT_DAMPER_MILD_PCT,
+                    default=int(
+                        self._data.get(CONF_VENT_DAMPER_MILD_PCT, DEFAULT_VENT_DAMPER_MILD_PCT)
+                    ),
+                )
+            ] = _number_selector(20, 100, 5)
+            fields[
+                vol.Required(
+                    CONF_VENT_DAMPER_WARM_PCT,
+                    default=int(
+                        self._data.get(CONF_VENT_DAMPER_WARM_PCT, DEFAULT_VENT_DAMPER_WARM_PCT)
+                    ),
+                )
+            ] = _number_selector(20, 100, 5)
+
+        fields[
+            vol.Required(
+                CONF_VENT_MAX_FAN_MODE,
+                default=str(self._data.get(CONF_VENT_MAX_FAN_MODE, DEFAULT_VENT_MAX_FAN_MODE)),
+            )
+        ] = _fan_cap_selector()
         fields[
             vol.Required(
                 CONF_MIN_RUN_MINUTES,
@@ -782,6 +826,30 @@ class SmartClimateOptionsFlow(OptionsFlow):
                 )
             ] = _number_selector(0.5, 6.0, 0.5)
 
+        if current.get(CONF_DAMPER_MAX_ENTITIES) or current.get(CONF_DAMPER_COVER_ENTITIES):
+            fields[
+                vol.Required(
+                    CONF_VENT_DAMPER_MILD_PCT,
+                    default=int(
+                        current.get(CONF_VENT_DAMPER_MILD_PCT, DEFAULT_VENT_DAMPER_MILD_PCT)
+                    ),
+                )
+            ] = _number_selector(20, 100, 5)
+            fields[
+                vol.Required(
+                    CONF_VENT_DAMPER_WARM_PCT,
+                    default=int(
+                        current.get(CONF_VENT_DAMPER_WARM_PCT, DEFAULT_VENT_DAMPER_WARM_PCT)
+                    ),
+                )
+            ] = _number_selector(20, 100, 5)
+
+        fields[
+            vol.Required(
+                CONF_VENT_MAX_FAN_MODE,
+                default=str(current.get(CONF_VENT_MAX_FAN_MODE, DEFAULT_VENT_MAX_FAN_MODE)),
+            )
+        ] = _fan_cap_selector()
         fields[
             vol.Required(
                 CONF_MIN_RUN_MINUTES,

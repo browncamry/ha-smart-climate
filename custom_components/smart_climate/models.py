@@ -53,6 +53,9 @@ from .const import (
     DEFAULT_TARGET_HUMIDITY_HOT,
     DEFAULT_TARGET_HUMIDITY_MILD,
     DEFAULT_TEMP_HYSTERESIS,
+    DEFAULT_VENT_DAMPER_MILD_PCT,
+    DEFAULT_VENT_DAMPER_WARM_PCT,
+    DEFAULT_VENT_MAX_FAN_MODE,
     DEFAULT_ZONE_ACTIVE_HVAC_MODE,
     EnergyTier,
     HvacTopology,
@@ -192,6 +195,9 @@ class ClimateConfig:
     humidity_hysteresis_pct: float = 4.0
     min_vent_temp_day_c: float = DEFAULT_MIN_VENT_TEMP_DAY
     min_vent_temp_night_c: float = DEFAULT_MIN_VENT_TEMP_NIGHT
+    vent_damper_mild_pct: int = DEFAULT_VENT_DAMPER_MILD_PCT
+    vent_damper_warm_pct: int = DEFAULT_VENT_DAMPER_WARM_PCT
+    vent_max_fan_mode: str = DEFAULT_VENT_MAX_FAN_MODE
     economizer_trigger_temp_c: float = DEFAULT_ECONOMIZER_TRIGGER_TEMP
     economizer_delta_c: float = DEFAULT_ECONOMIZER_DELTA_C
 
