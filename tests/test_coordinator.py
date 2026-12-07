@@ -259,6 +259,22 @@ class TestSmartClimateCoordinator(unittest.TestCase):
         self.assertIsNotNone(decision.estimated_battery_hvac_runtime_h)
         self.assertGreater(decision.estimated_battery_hvac_runtime_h, 4.0)
 
+    def test_dry_run_and_live_overrides_persist_across_reloads(self) -> None:
+        dt_util.now = lambda: datetime(2026, 1, 15, 12, 30)
+        hass, entry = self._setup_hass()
+        entry.data[CONF_DRY_RUN] = True  # Initial setup defaulted to dry-run ON
+
+        coord1 = SmartClimateCoordinator(hass, entry)
+        self.assertTrue(coord1.dry_run)
+        _run_coro(coord1.async_set_dry_run(False))
+        _run_coro(coord1.async_set_live_value("base_ideal_temp", 23.0))
+
+        # Simulate HA restart / integration reload creating a fresh coordinator instance
+        coord2 = SmartClimateCoordinator(hass, entry)
+        _run_coro(coord2.async_load_persisted_state())
+        self.assertFalse(coord2.dry_run)
+        self.assertAlmostEqual(coord2.get_live_value("base_ideal_temp", 24.0), 23.0)
+
 
 if __name__ == "__main__":
     unittest.main()

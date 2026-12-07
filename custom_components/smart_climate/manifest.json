@@ -7,5 +7,5 @@
   "documentation": "https://github.com/local/ha-smart-climate",
   "iot_class": "calculated",
   "requirements": [],
-  "version": "0.4.2"
+  "version": "0.4.3"
 }

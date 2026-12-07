@@ -9,6 +9,7 @@ from typing import Any
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
@@ -149,6 +150,7 @@ from .engine import SmartClimateEngine
 from .models import ClimateConfig, ClimateDecision, ClimateSnapshot, ZoneReading, parse_hhmm
 
 _LOGGER = logging.getLogger(__name__)
+STORAGE_VERSION = 1
 
 _FAN_ALIASES: dict[str, tuple[str, ...]] = {
     "low": ("low", "quiet", "silent", "1"),
@@ -156,6 +158,11 @@ _FAN_ALIASES: dict[str, tuple[str, ...]] = {
     "high": ("high", "max", "strong", "3"),
     "auto": ("auto", "automatic"),
 }
+
+
+def _enum_str(value: Any) -> str:
+    """Convert StrEnum, Enum, or string cleanly to its string value."""
+    return str(value.value) if hasattr(value, "value") else str(value)
 
 
 def _to_float(value: Any) -> float | None:
@@ -238,6 +245,9 @@ class SmartClimateCoordinator(DataUpdateCoordinator[ClimateDecision]):
             update_interval=timedelta(seconds=DEFAULT_SCAN_INTERVAL_SECONDS),
         )
         self.entry = entry
+        self._store: Store[dict[str, Any]] = Store(
+            hass, STORAGE_VERSION, f"{DOMAIN}.{entry.entry_id}"
+        )
         self.runtime_overrides: dict[str, float] = {}
         self.last_actions: list[str] = []
         self._cached_forecast_max_c: float | None = None
@@ -249,6 +259,32 @@ class SmartClimateCoordinator(DataUpdateCoordinator[ClimateDecision]):
         )
         self.dry_run: bool = bool(merged.get(CONF_DRY_RUN, DEFAULT_DRY_RUN))
         self.engine = SmartClimateEngine(self._build_engine_config())
+
+    async def async_load_persisted_state(self) -> None:
+        """Restore switch states and live slider overrides across restarts & reloads."""
+        stored = await self._store.async_load()
+        if not isinstance(stored, dict):
+            return
+        if "dry_run" in stored:
+            self.dry_run = bool(stored["dry_run"])
+        if "automation_enabled" in stored:
+            self.automation_enabled = bool(stored["automation_enabled"])
+        overrides = stored.get("runtime_overrides")
+        if isinstance(overrides, dict):
+            self.runtime_overrides = {
+                str(k): float(v) for k, v in overrides.items() if _to_float(v) is not None
+            }
+            self.engine.update_config(self._build_engine_config())
+
+    async def _async_save_persisted_state(self) -> None:
+        """Persist switch states and live slider overrides to HA storage."""
+        await self._store.async_save(
+            {
+                "dry_run": self.dry_run,
+                "automation_enabled": self.automation_enabled,
+                "runtime_overrides": self.runtime_overrides,
+            }
+        )
 
     # ------------------------------------------------------------------
     # Feature capability helpers (used by conditional platforms & UI)
@@ -440,14 +476,17 @@ class SmartClimateCoordinator(DataUpdateCoordinator[ClimateDecision]):
     async def async_set_live_value(self, key: str, value: float) -> None:
         self.runtime_overrides[key] = value
         self.engine.update_config(self._build_engine_config())
+        await self._async_save_persisted_state()
         await self.async_request_refresh()
 
     async def async_set_dry_run(self, enabled: bool) -> None:
         self.dry_run = enabled
+        await self._async_save_persisted_state()
         await self.async_request_refresh()
 
     async def async_set_automation_enabled(self, enabled: bool) -> None:
         self.automation_enabled = enabled
+        await self._async_save_persisted_state()
         await self.async_request_refresh()
 
     async def async_set_temporary_override(self, minutes: int) -> None:
@@ -526,12 +565,12 @@ class SmartClimateCoordinator(DataUpdateCoordinator[ClimateDecision]):
             _to_celsius(main_curr_raw, main_temp_unit) if main_curr_raw is not None else None
         )
         main_supported_hvac = (
-            tuple(str(m) for m in (main_state.attributes.get("hvac_modes") or []))
+            tuple(_enum_str(m) for m in (main_state.attributes.get("hvac_modes") or []))
             if main_state
             else ()
         )
         main_supported_fan = (
-            tuple(str(m) for m in (main_state.attributes.get("fan_modes") or []))
+            tuple(_enum_str(m) for m in (main_state.attributes.get("fan_modes") or []))
             if main_state
             else ()
         )
@@ -602,8 +641,12 @@ class SmartClimateCoordinator(DataUpdateCoordinator[ClimateDecision]):
             current_temp_c=_to_celsius(curr_raw, unit) if curr_raw is not None else None,
             target_temp_c=_to_celsius(tgt_raw, unit) if tgt_raw is not None else None,
             hvac_mode=state.state,
-            supported_hvac_modes=tuple(str(m) for m in (state.attributes.get("hvac_modes") or [])),
-            supported_fan_modes=tuple(str(m) for m in (state.attributes.get("fan_modes") or [])),
+            supported_hvac_modes=tuple(
+                _enum_str(m) for m in (state.attributes.get("hvac_modes") or [])
+            ),
+            supported_fan_modes=tuple(
+                _enum_str(m) for m in (state.attributes.get("fan_modes") or [])
+            ),
         )
 
     def _read_sensor_float(self, entity_id: str | None) -> float | None:
@@ -770,12 +813,12 @@ class SmartClimateCoordinator(DataUpdateCoordinator[ClimateDecision]):
             cur_temp_raw = _to_float(zstate.attributes.get("temperature")) if zstate else None
             cur_temp_c = _to_celsius(cur_temp_raw, zunit) if cur_temp_raw is not None else None
             supported_modes = (
-                tuple(str(m) for m in (zstate.attributes.get("hvac_modes") or []))
+                tuple(_enum_str(m) for m in (zstate.attributes.get("hvac_modes") or []))
                 if zstate
                 else ()
             )
             supported_fans = (
-                tuple(str(m) for m in (zstate.attributes.get("fan_modes") or []))
+                tuple(_enum_str(m) for m in (zstate.attributes.get("fan_modes") or []))
                 if zstate
                 else ()
             )
@@ -829,12 +872,12 @@ class SmartClimateCoordinator(DataUpdateCoordinator[ClimateDecision]):
                 _to_celsius(cur_main_temp_raw, munit) if cur_main_temp_raw is not None else None
             )
             supported_modes = (
-                tuple(str(m) for m in (mstate.attributes.get("hvac_modes") or []))
+                tuple(_enum_str(m) for m in (mstate.attributes.get("hvac_modes") or []))
                 if mstate
                 else ()
             )
             supported_fans = (
-                tuple(str(m) for m in (mstate.attributes.get("fan_modes") or []))
+                tuple(_enum_str(m) for m in (mstate.attributes.get("fan_modes") or []))
                 if mstate
                 else ()
             )

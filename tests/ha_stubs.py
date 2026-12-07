@@ -65,6 +65,7 @@ class FakeHass:
         self.states = FakeStateMachine()
         self.services = FakeServiceRegistry()
         self.data: dict[str, Any] = {}
+        self.storage: dict[str, Any] = {}
 
 
 @dataclass
@@ -138,6 +139,25 @@ def install_ha_stubs(now_fn: Any | None = None) -> None:
 
     coord_mod.DataUpdateCoordinator = _FakeCoordinator
     sys.modules["homeassistant.helpers.update_coordinator"] = coord_mod
+
+    storage_mod = types.ModuleType("homeassistant.helpers.storage")
+
+    class _FakeStore:
+        def __init__(self, hass: Any, version: int, key: str) -> None:
+            self._hass = hass
+            self._key = key
+
+        def __class_getitem__(cls, _item: Any) -> type:
+            return cls
+
+        async def async_load(self) -> Any:
+            return self._hass.storage.get(self._key)
+
+        async def async_save(self, data: Any) -> None:
+            self._hass.storage[self._key] = dict(data)
+
+    storage_mod.Store = _FakeStore
+    sys.modules["homeassistant.helpers.storage"] = storage_mod
 
     util_pkg = types.ModuleType("homeassistant.util")
     dt_mod = types.ModuleType("homeassistant.util.dt")
