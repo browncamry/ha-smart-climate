@@ -6,7 +6,7 @@ from enum import StrEnum
 
 DOMAIN = "smart_climate"
 NAME = "Smart Climate Optimizer"
-VERSION = "0.4.0"
+VERSION = "0.4.1"
 
 PLATFORMS: list[str] = ["sensor", "binary_sensor", "switch", "number"]
 
@@ -176,6 +176,8 @@ class StrategyMode(StrEnum):
     FREE_PERIOD_PREHEAT = "free_period_preheat"
     SOLAR_SURPLUS_COOL = "solar_surplus_cool"
     SOLAR_SURPLUS_HEAT = "solar_surplus_heat"
+    STANDARD_COMFORT_COOL = "standard_comfort_cool"
+    STANDARD_COMFORT_HEAT = "standard_comfort_heat"
     PEAK_BATTERY_COOL = "peak_battery_cool"
     PEAK_BATTERY_PROTECT = "peak_battery_protect"
     PEAK_GRID_PROTECT = "peak_grid_protect"

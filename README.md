@@ -2,6 +2,8 @@
 
 A hardware-agnostic, HACS-compatible Home Assistant custom integration (`smart_climate`) that optimizes HVAC comfort and energy bills using **solar PV**, **battery SOC**, **free-energy / time-of-use windows**, **weather forecasts**, **free-cooling economizer logic**, and optional **CO2 / humidity air-quality sensors**—with **Dry-Run (Advise Only) Mode** and **anti-short-cycling protection**.
 
+See [CAPABILITIES.md](CAPABILITIES.md) for a full side-by-side breakdown of how the integration behaves across **Solar + Battery**, **Solar Only**, and **No-Solar / Grid-Only** homes, and [create_dashboard.md](create_dashboard.md) for a ready-to-paste Home Assistant dashboard.
+
 ## Works With Any Hardware
 
 Configured 100% through the Home Assistant UI (with native **Reconfigure** support to swap devices later):

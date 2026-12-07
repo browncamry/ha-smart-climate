@@ -212,17 +212,29 @@ class SmartClimateEngine:
             if free_decision is not None:
                 return self._finalize(free_decision, snapshot, bypass_cycle_guard=True)
 
-        # 6. Priority 3: Solar Surplus Cooling / Pre-Heating (non-peak, non-overnight)
-        if solar_surplus and not peak_active and not overnight_active:
-            solar_decision = self._evaluate_solar_surplus(
-                snapshot=snapshot,
-                ideal_temp=ideal_temp,
-                max_indoor=max_indoor,
-                base_flags=base_flags,
-                diag=diag,
-            )
-            if solar_decision is not None:
-                return self._finalize(solar_decision, snapshot)
+        # 6. Priority 3: Solar Surplus Cooling/Heating OR Standard Off-Peak Comfort (no-solar homes)
+        if not peak_active and not overnight_active:
+            if solar_surplus:
+                solar_decision = self._evaluate_solar_surplus(
+                    snapshot=snapshot,
+                    ideal_temp=ideal_temp,
+                    max_indoor=max_indoor,
+                    base_flags=base_flags,
+                    diag=diag,
+                )
+                if solar_decision is not None:
+                    return self._finalize(solar_decision, snapshot)
+            elif not cfg.has_solar:
+                offpeak_decision = self._evaluate_standard_offpeak(
+                    snapshot=snapshot,
+                    ideal_temp=ideal_temp,
+                    max_indoor=max_indoor,
+                    min_indoor=min_indoor,
+                    base_flags=base_flags,
+                    diag=diag,
+                )
+                if offpeak_decision is not None:
+                    return self._finalize(offpeak_decision, snapshot)
 
         # 7. Priority 4: Peak-Hour Battery/Grid-Aware Cooling
         peak_blocked_reason: str | None = None
@@ -506,6 +518,126 @@ class SmartClimateEngine:
                             f"Solar surplus ({snapshot.pv_power_kw:.1f} kW) on cold day "
                             f"({forecast:.1f}°C max): pre-heating {len(active_heat_zones)} zone(s) "
                             f"to {solar_heat_target:.1f}°C"
+                        ),
+                        diagnostics=diag,
+                        **base_flags,
+                    )
+
+        return None
+
+    def _evaluate_standard_offpeak(
+        self,
+        snapshot: ClimateSnapshot,
+        ideal_temp: float,
+        max_indoor: float | None,
+        min_indoor: float | None,
+        base_flags: dict[str, object],
+        diag: dict[str, object],
+    ) -> ClimateDecision | None:
+        """Daytime off-peak comfort cooling/heating for homes without rooftop solar."""
+        cfg = self.config
+        st = self.state
+        hyst = cfg.temp_hysteresis_c
+
+        # Off-Peak Cooling to base_ideal_temp_c
+        was_cooling = st.last_strategy == StrategyMode.STANDARD_COMFORT_COOL
+        cool_threshold = ideal_temp - hyst if was_cooling else ideal_temp
+
+        if cfg.hvac_topology == HvacTopology.SINGLE_ZONE or not snapshot.zones:
+            if max_indoor is not None and max_indoor > cool_threshold:
+                return ClimateDecision(
+                    strategy=StrategyMode.STANDARD_COMFORT_COOL,
+                    recommended_hvac_mode="cool",
+                    recommended_fan_mode="auto",
+                    effective_target_temp_c=ideal_temp,
+                    reason=(
+                        f"Off-peak comfort cooling: indoor {max_indoor:.1f}°C -> "
+                        f"{ideal_temp:.1f}°C"
+                    ),
+                    diagnostics=diag,
+                    **base_flags,
+                )
+        else:
+            active_cool: list[str] = []
+            zone_cmds: list[ZoneCommand] = []
+            for z in snapshot.zones:
+                if z.current_temp_c is not None and z.current_temp_c > cool_threshold:
+                    active_cool.append(z.entity_id)
+                    zone_cmds.append(
+                        ZoneCommand(
+                            z.entity_id,
+                            self._resolve_zone_mode(z, "cool"),
+                            ideal_temp,
+                            fan_mode="auto" if cfg.hvac_topology == HvacTopology.MULTI_SPLIT else None,
+                        )
+                    )
+                else:
+                    zone_cmds.append(ZoneCommand(z.entity_id, "off", None))
+            if active_cool:
+                return ClimateDecision(
+                    strategy=StrategyMode.STANDARD_COMFORT_COOL,
+                    recommended_hvac_mode="cool",
+                    recommended_fan_mode="auto",
+                    effective_target_temp_c=ideal_temp,
+                    zone_commands=tuple(zone_cmds),
+                    reason=(
+                        f"Off-peak comfort cooling: cooling {len(active_cool)} zone(s) "
+                        f"to {ideal_temp:.1f}°C"
+                    ),
+                    diagnostics=diag,
+                    **base_flags,
+                )
+
+        # Off-Peak Heating on cold days (forecast < 16°C or indoor cold)
+        forecast = snapshot.forecast_max_temp_c
+        cold_day = forecast is not None and forecast < cfg.free_heat_forecast_threshold_c
+        if cold_day:
+            heat_target = min(cfg.free_heat_target_c, 21.0)
+            was_heating = st.last_strategy == StrategyMode.STANDARD_COMFORT_HEAT
+            heat_threshold = heat_target + hyst if was_heating else heat_target - 1.0
+
+            if cfg.hvac_topology == HvacTopology.SINGLE_ZONE or not snapshot.zones:
+                if min_indoor is not None and min_indoor < heat_threshold:
+                    return ClimateDecision(
+                        strategy=StrategyMode.STANDARD_COMFORT_HEAT,
+                        recommended_hvac_mode="heat",
+                        recommended_fan_mode="auto",
+                        effective_target_temp_c=heat_target,
+                        reason=(
+                            f"Off-peak comfort heating ({forecast:.1f}°C max): "
+                            f"indoor {min_indoor:.1f}°C -> {heat_target:.1f}°C"
+                        ),
+                        diagnostics=diag,
+                        **base_flags,
+                    )
+            else:
+                active_heat: list[str] = []
+                heat_cmds: list[ZoneCommand] = []
+                for z in snapshot.zones:
+                    if z.current_temp_c is not None and z.current_temp_c < heat_threshold:
+                        active_heat.append(z.entity_id)
+                        heat_cmds.append(
+                            ZoneCommand(
+                                z.entity_id,
+                                self._resolve_zone_mode(z, "heat"),
+                                heat_target,
+                                fan_mode=(
+                                    "auto" if cfg.hvac_topology == HvacTopology.MULTI_SPLIT else None
+                                ),
+                            )
+                        )
+                    else:
+                        heat_cmds.append(ZoneCommand(z.entity_id, "off", None))
+                if active_heat:
+                    return ClimateDecision(
+                        strategy=StrategyMode.STANDARD_COMFORT_HEAT,
+                        recommended_hvac_mode="heat",
+                        recommended_fan_mode="auto",
+                        effective_target_temp_c=heat_target,
+                        zone_commands=tuple(heat_cmds),
+                        reason=(
+                            f"Off-peak comfort heating ({forecast:.1f}°C max): "
+                            f"heating {len(active_heat)} zone(s) to {heat_target:.1f}°C"
                         ),
                         diagnostics=diag,
                         **base_flags,

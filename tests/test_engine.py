@@ -537,6 +537,66 @@ class TestSmartClimateEngine(unittest.TestCase):
         self.assertEqual(dec_restart.recommended_hvac_mode, "cool")
         self.assertEqual(dec_restart.effective_target_temp_c, 24.0)
 
+    def test_no_solar_no_battery_offpeak_comfort_and_peak_protection(self) -> None:
+        engine = SmartClimateEngine(
+            ClimateConfig(
+                has_solar=False,
+                has_battery=False,
+                enable_free_period=False,
+                peak_allow_grid_cooling=False,
+            )
+        )
+        # 10:30 off-peak hot day -> cools warm zone to base_ideal_temp (24.0°C)
+        dec_cool = engine.evaluate(
+            ClimateSnapshot(
+                now=datetime(2026, 1, 15, 10, 30),
+                zones=_zones(master=26.5, kids=23.0, living=26.0),
+                forecast_max_temp_c=34.0,
+            )
+        )
+        self.assertEqual(dec_cool.strategy, StrategyMode.STANDARD_COMFORT_COOL)
+        self.assertEqual(dec_cool.recommended_hvac_mode, "cool")
+        self.assertEqual(dec_cool.effective_target_temp_c, 24.0)
+        cmd_map = {c.entity_id: c for c in dec_cool.zone_commands}
+        self.assertEqual(cmd_map["climate.master_leisur"].hvac_mode, "heat_cool")
+        self.assertEqual(cmd_map["climate.living"].hvac_mode, "heat_cool")
+        self.assertEqual(cmd_map["climate.m_js_rooms"].hvac_mode, "off")
+
+        # 10:30 off-peak cold winter day -> heats cold zones to 21.0°C
+        winter_engine = SmartClimateEngine(
+            ClimateConfig(has_solar=False, has_battery=False, enable_free_period=False)
+        )
+        dec_heat = winter_engine.evaluate(
+            ClimateSnapshot(
+                now=datetime(2026, 7, 15, 10, 30),
+                zones=_zones(master=18.5, kids=21.5, living=18.0),
+                forecast_max_temp_c=13.0,
+            )
+        )
+        self.assertEqual(dec_heat.strategy, StrategyMode.STANDARD_COMFORT_HEAT)
+        self.assertEqual(dec_heat.recommended_hvac_mode, "heat")
+        self.assertEqual(dec_heat.effective_target_temp_c, 21.0)
+
+        # 18:00 peak hours -> protects bills (PEAK_GRID_PROTECT)
+        peak_engine = SmartClimateEngine(
+            ClimateConfig(
+                has_solar=False,
+                has_battery=False,
+                enable_free_period=False,
+                peak_allow_grid_cooling=False,
+            )
+        )
+        dec_peak = peak_engine.evaluate(
+            ClimateSnapshot(
+                now=datetime(2026, 1, 15, 18, 0),
+                zones=_zones(master=29.0, kids=29.0, living=29.0),
+                forecast_max_temp_c=34.0,
+                outdoor_temp_c=33.0,
+            )
+        )
+        self.assertEqual(dec_peak.strategy, StrategyMode.PEAK_GRID_PROTECT)
+        self.assertEqual(dec_peak.recommended_hvac_mode, "off")
+
     def test_cold_room_overnight_alert_latch_and_reset(self) -> None:
         engine = SmartClimateEngine(ClimateConfig(cold_alert_temp_c=22.0))
 
