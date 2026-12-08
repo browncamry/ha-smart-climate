@@ -8,7 +8,7 @@ This guide walks through configuring **Smart Climate Optimizer** for a **Rinnai 
 
 1. Install and configure the **iZone** integration in Home Assistant so you have:
    - One main controller entity: `climate.izone_controller_<id>`
-   - Per-zone climate entities (e.g., `climate.master_leisur`, `climate.m_js_rooms`, `climate.living`)
+   - Per-zone climate entities (e.g., `climate.master_bedroom`, `climate.bedrooms`, `climate.living`)
    - Per-zone damper limit entities (e.g., `number.<zone>_damper_maximum`, `number.<zone>_damper_minimum`)
 2. *(Optional)* Solar/battery inverter integration (Sigenergy, Fronius, Enphase, Sungrow, Powerwall, etc.) and room temperature/CO2/humidity sensors.
 
@@ -32,11 +32,11 @@ This guide walks through configuring **Smart Climate Optimizer** for a **Rinnai 
 
 | Field | Example Rinnai / iZone Entity |
 |---|---|
-| **Main HVAC Controller / Thermostat** | `climate.izone_controller_402001812` |
-| **Bedroom Zone / Split Climate Entities** | `climate.master_leisur`, `climate.m_js_rooms` |
+| **Main HVAC Controller / Thermostat** | `climate.izone_controller_<id>` |
+| **Bedroom Zone / Split Climate Entities** | `climate.master_bedroom`, `climate.bedrooms` |
 | **Living Area Zone / Split Climate Entities** | `climate.living` |
-| **Damper Maximum Limit Entities (`number.*`)** | `number.bedrooms_damper_maximum`, `number.master_leisur_damper_maximum` |
-| **Damper Minimum Limit Entities (`number.*`)** | `number.bedrooms_damper_minimum`, `number.master_leisur_damper_minimum` |
+| **Damper Maximum Limit Entities (`number.*`)** | `number.bedrooms_damper_maximum`, `number.master_bedroom_damper_maximum` |
+| **Damper Minimum Limit Entities (`number.*`)** | `number.bedrooms_damper_minimum`, `number.master_bedroom_damper_minimum` |
 | **Damper Position Entities (`cover.*`)** | *(Leave blank — iZone uses `number.*` min/max limits)* |
 
 > **How Smart Climate handles iZone zones:** iZone zone climate entities typically use `heat_cool` as their active state while the main controller sets `cool`, `heat`, `dry`, `fan_only`, or `off`. Smart Climate Optimizer automatically inspects each zone's `hvac_modes` and dispatches `heat_cool` (or `cool`/`heat` where supported) cleanly.
@@ -63,10 +63,10 @@ This guide walks through configuring **Smart Climate Optimizer** for a **Rinnai 
 | **Weather Entity** | `weather.home` |
 | **Dedicated Forecast Max Temperature Sensor** | `sensor.today_s_forecast_max_temperature` *(optional override)* |
 | **Outdoor / Alfresco Temperature Sensor** | `sensor.alfresco_sensor_temperature_2` |
-| **Additional Bedroom Temperature Sensors** | `sensor.master_co2_monitor_temperature`, `sensor.jake_s_co2_monitor_temperature`, `sensor.matilda_s_co2_monitor_temperature` |
-| **Additional Living Room Temperature Sensors** | `sensor.iam_t1_29dd_temperature` |
-| **CO2 Sensors (ppm)** | `sensor.master_co2_monitor_carbon_dioxide`, `sensor.jake_s_co2_monitor_carbon_dioxide`, `sensor.matilda_s_co2_monitor_carbon_dioxide` |
-| **Humidity Sensors (%)** | `sensor.jake_s_co2_monitor_humidity`, `sensor.matilda_s_co2_monitor_humidity` |
+| **Additional Bedroom Temperature Sensors** | `sensor.master_co2_monitor_temperature`, `sensor.bed1_co2_monitor_temperature`, `sensor.bed2_co2_monitor_temperature` |
+| **Additional Living Room Temperature Sensors** | `sensor.living_temperature` |
+| **CO2 Sensors (ppm)** | `sensor.master_co2_monitor_carbon_dioxide`, `sensor.bed1_co2_monitor_carbon_dioxide`, `sensor.bed2_co2_monitor_carbon_dioxide` |
+| **Humidity Sensors (%)** | `sensor.bed1_co2_monitor_humidity`, `sensor.bed2_co2_monitor_humidity` |
 
 ---
 
