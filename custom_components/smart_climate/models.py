@@ -19,6 +19,8 @@ from .const import (
     DEFAULT_ENABLE_OVERNIGHT_HEATING,
     DEFAULT_FREE_COOL_FORECAST_THRESHOLD,
     DEFAULT_FREE_COOL_TARGET,
+    DEFAULT_FREE_EARLY_MIN_USABLE_KWH,
+    DEFAULT_FREE_EARLY_START_MINUTES,
     DEFAULT_FREE_HEAT_FORECAST_THRESHOLD,
     DEFAULT_FREE_HEAT_TARGET,
     DEFAULT_FREE_PERIOD_END,
@@ -180,6 +182,8 @@ class ClimateConfig:
     free_cool_target_c: float = DEFAULT_FREE_COOL_TARGET
     free_heat_forecast_threshold_c: float = DEFAULT_FREE_HEAT_FORECAST_THRESHOLD
     free_heat_target_c: float = DEFAULT_FREE_HEAT_TARGET
+    free_early_start_minutes: int = DEFAULT_FREE_EARLY_START_MINUTES
+    free_early_min_usable_kwh: float = DEFAULT_FREE_EARLY_MIN_USABLE_KWH
 
     # Solar & battery
     pv_surplus_kw: float = DEFAULT_PV_SURPLUS_KW
@@ -232,6 +236,7 @@ class EngineState:
     last_mode_change_at: datetime | None = None
     last_active_zone_ids: tuple[str, ...] = ()
     high_usage_since: datetime | None = None
+    early_free_active: bool = False
     solar_surplus_active: bool = False
     ventilation_active: bool = False
     comfort_fan_active: bool = False

@@ -414,36 +414,6 @@ class TestSmartClimateEngine(unittest.TestCase):
         )
         self.assertEqual(dec3.strategy, StrategyMode.IDLE)
         self.assertEqual(dec3.recommended_hvac_mode, "off")
-
-    def test_comfort_fan_outdoor_fallback_respects_solar_roof_heat(self) -> None:
-        engine = SmartClimateEngine(ClimateConfig(enable_comfort_fan=True))
-
-        # No duct sensor, sunny afternoon (PV 3.5 kW) -> blocked because roof is baking
-        dec_sunny = engine.evaluate(
-            ClimateSnapshot(
-                now=datetime(2026, 1, 15, 15, 30),
-                zones=_zones(master=26.5, kids=26.2, living=26.2),
-                outdoor_temp_c=24.0,
-                pv_power_kw=3.5,
-                co2_readings_ppm=[500.0],
-            )
-        )
-        self.assertEqual(dec_sunny.strategy, StrategyMode.IDLE)
-        self.assertEqual(dec_sunny.recommended_hvac_mode, "off")
-
-        # No duct sensor, evening / low sun (PV 0.2 kW) & outdoor 22.8°C vs indoor 26.5°C -> comfort breeze!
-        dec_evening = engine.evaluate(
-            ClimateSnapshot(
-                now=datetime(2026, 1, 15, 21, 30),
-                zones=_zones(master=26.5, kids=26.2, living=26.2),
-                outdoor_temp_c=22.8,
-                pv_power_kw=0.2,
-                co2_readings_ppm=[500.0],
-            )
-        )
-        self.assertEqual(dec_evening.strategy, StrategyMode.COMFORT_FAN_BREEZE)
-        self.assertEqual(dec_evening.recommended_hvac_mode, "fan_only")
-        self.assertEqual(dec_evening.recommended_fan_mode, "auto")
         self.assertEqual(dec3.damper_min_pct, 0)
 
         # High humidity during non-peak -> dry mode
@@ -819,6 +789,82 @@ class TestSmartClimateEngine(unittest.TestCase):
         self.assertEqual(dec_evening.strategy, StrategyMode.COMFORT_FAN_BREEZE)
         self.assertEqual(dec_evening.recommended_hvac_mode, "fan_only")
         self.assertEqual(dec_evening.recommended_fan_mode, "auto")
+
+    def test_early_free_period_start_with_ample_battery(self) -> None:
+        cfg = ClimateConfig(
+            has_battery=True,
+            battery_capacity_kwh=24.0,
+            battery_reserve_soc_pct=15.0,
+            free_early_start_minutes=60,
+            free_early_min_usable_kwh=9.0,
+        )
+        engine = SmartClimateEngine(cfg)
+
+        # 10:45 (75 min before 12:00 -> outside 60-min early window) -> does NOT start early
+        dec_too_early = engine.evaluate(
+            ClimateSnapshot(
+                now=datetime(2026, 1, 15, 10, 45),
+                zones=_zones(master=24.0, kids=24.0),
+                forecast_max_temp_c=35.0,
+                battery_soc_pct=70.0,  # 13.2 kWh usable
+                pv_power_kw=2.0,
+            )
+        )
+        self.assertEqual(dec_too_early.strategy, StrategyMode.IDLE)
+
+        # 11:10 (50 min before 12:00) with 60% SOC = 10.8 kWh usable (>= 9.0 kWh) -> starts pre-cool early!
+        dec_early = engine.evaluate(
+            ClimateSnapshot(
+                now=datetime(2026, 1, 15, 11, 10),
+                zones=_zones(master=24.0, kids=24.0),
+                forecast_max_temp_c=35.0,
+                battery_soc_pct=60.0,  # 24 * (60-15)/100 = 10.8 kWh usable
+                pv_power_kw=2.0,
+            )
+        )
+        self.assertEqual(dec_early.strategy, StrategyMode.FREE_PERIOD_PRECOOL)
+        self.assertEqual(dec_early.recommended_hvac_mode, "cool")
+        self.assertEqual(dec_early.effective_target_temp_c, 20.0)
+        self.assertFalse(dec_early.free_period_active)
+        self.assertTrue(dec_early.diagnostics["early_free_active"])
+        self.assertIn("Early free-period thermal banking", dec_early.reason)
+
+        # 11:25 battery dips to 50% SOC = 8.4 kWh usable (above 7.5 kWh hysteresis exit) -> stays banking!
+        dec_hyst = engine.evaluate(
+            ClimateSnapshot(
+                now=datetime(2026, 1, 15, 11, 25),
+                zones=_zones(master=22.0, kids=22.0),
+                forecast_max_temp_c=35.0,
+                battery_soc_pct=50.0,
+                pv_power_kw=2.0,
+            )
+        )
+        self.assertEqual(dec_hyst.strategy, StrategyMode.FREE_PERIOD_PRECOOL)
+
+        # Fresh engine at 11:15 with low battery (45% = 7.2 kWh < 9.0 kWh) -> waits until 12:00
+        dec_low = SmartClimateEngine(cfg).evaluate(
+            ClimateSnapshot(
+                now=datetime(2026, 1, 15, 11, 15),
+                zones=_zones(master=24.0, kids=24.0),
+                forecast_max_temp_c=35.0,
+                battery_soc_pct=45.0,
+                pv_power_kw=2.0,
+            )
+        )
+        self.assertEqual(dec_low.strategy, StrategyMode.IDLE)
+
+        # Static SOC mode (no battery capacity configured) at 11:15 with 80% SOC (>= 75% abundant) -> starts early
+        static_engine = SmartClimateEngine(ClimateConfig(has_battery=True, battery_capacity_kwh=None))
+        dec_static = static_engine.evaluate(
+            ClimateSnapshot(
+                now=datetime(2026, 7, 10, 11, 15),
+                zones=_zones(master=18.0, kids=18.0, living=18.0),
+                forecast_max_temp_c=13.0,
+                battery_soc_pct=80.0,
+            )
+        )
+        self.assertEqual(dec_static.strategy, StrategyMode.FREE_PERIOD_PREHEAT)
+        self.assertEqual(dec_static.effective_target_temp_c, 23.0)
 
     def test_cold_room_overnight_alert_latch_and_reset(self) -> None:
         engine = SmartClimateEngine(ClimateConfig(cold_alert_temp_c=22.0))

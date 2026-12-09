@@ -34,6 +34,8 @@ from .const import (
     CONF_ENABLE_OVERNIGHT_HEATING,
     CONF_FORECAST_MAX_SENSOR,
     CONF_FREE_COOL_TARGET,
+    CONF_FREE_EARLY_MIN_USABLE_KWH,
+    CONF_FREE_EARLY_START_MINUTES,
     CONF_FREE_HEAT_TARGET,
     CONF_FREE_PERIOD_END,
     CONF_FREE_PERIOD_START,
@@ -81,6 +83,8 @@ from .const import (
     DEFAULT_ENABLE_MORNING_WARMUP,
     DEFAULT_ENABLE_OVERNIGHT_HEATING,
     DEFAULT_FREE_COOL_TARGET,
+    DEFAULT_FREE_EARLY_MIN_USABLE_KWH,
+    DEFAULT_FREE_EARLY_START_MINUTES,
     DEFAULT_FREE_HEAT_TARGET,
     DEFAULT_FREE_PERIOD_END,
     DEFAULT_FREE_PERIOD_START,
@@ -462,6 +466,27 @@ class SmartClimateConfigFlow(ConfigFlow, domain=DOMAIN):
                     default=float(self._data.get(CONF_FREE_HEAT_TARGET, DEFAULT_FREE_HEAT_TARGET)),
                 )
             ] = _number_selector(18.0, 26.0, 0.5)
+            if self._data.get(CONF_BATTERY_SOC_SENSOR):
+                fields[
+                    vol.Required(
+                        CONF_FREE_EARLY_START_MINUTES,
+                        default=int(
+                            self._data.get(
+                                CONF_FREE_EARLY_START_MINUTES, DEFAULT_FREE_EARLY_START_MINUTES
+                            )
+                        ),
+                    )
+                ] = _number_selector(0, 180, 15)
+                fields[
+                    vol.Required(
+                        CONF_FREE_EARLY_MIN_USABLE_KWH,
+                        default=float(
+                            self._data.get(
+                                CONF_FREE_EARLY_MIN_USABLE_KWH, DEFAULT_FREE_EARLY_MIN_USABLE_KWH
+                            )
+                        ),
+                    )
+                ] = _number_selector(1.0, 50.0, 0.5)
 
         if self._data.get(CONF_ENABLE_OVERNIGHT_HEATING, DEFAULT_ENABLE_OVERNIGHT_HEATING):
             fields[
@@ -691,6 +716,28 @@ class SmartClimateOptionsFlow(OptionsFlow):
                 CONF_FREE_PERIOD_END,
                 default=_time_default(current, CONF_FREE_PERIOD_END, DEFAULT_FREE_PERIOD_END),
             ): _time_selector(),
+            **(
+                {
+                    vol.Required(
+                        CONF_FREE_EARLY_START_MINUTES,
+                        default=int(
+                            current.get(
+                                CONF_FREE_EARLY_START_MINUTES, DEFAULT_FREE_EARLY_START_MINUTES
+                            )
+                        ),
+                    ): _number_selector(0, 180, 15),
+                    vol.Required(
+                        CONF_FREE_EARLY_MIN_USABLE_KWH,
+                        default=float(
+                            current.get(
+                                CONF_FREE_EARLY_MIN_USABLE_KWH, DEFAULT_FREE_EARLY_MIN_USABLE_KWH
+                            )
+                        ),
+                    ): _number_selector(1.0, 50.0, 0.5),
+                }
+                if current.get(CONF_BATTERY_SOC_SENSOR)
+                else {}
+            ),
             vol.Required(
                 CONF_PEAK_START,
                 default=_time_default(current, CONF_PEAK_START, DEFAULT_PEAK_START),

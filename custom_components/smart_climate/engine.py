@@ -52,6 +52,12 @@ def _hours_between(start: time, end: time) -> float:
     return diff / 3600.0
 
 
+def _subtract_minutes(target: time, minutes: int) -> time:
+    """Subtract minutes from a time-of-day, wrapping cleanly across midnight."""
+    total_min = (target.hour * 60 + target.minute - minutes) % 1440
+    return time(total_min // 60, total_min % 60, target.second)
+
+
 class SmartClimateEngine:
     """Stateful decision engine for energy-efficient HVAC control."""
 
@@ -91,6 +97,11 @@ class SmartClimateEngine:
             snapshot=snapshot,
             peak_active=peak_active,
         )
+        early_free_active, early_free_note = self._check_early_free_period(
+            snapshot=snapshot,
+            free_active=free_active,
+            usable_kwh=usable_kwh,
+        )
         energy_tier = self._classify_energy_tier(
             free_active=free_active,
             solar_surplus=solar_surplus,
@@ -101,7 +112,7 @@ class SmartClimateEngine:
             projected_soc=projected_soc_pct,
         )
         ideal_temp = self._calculate_ideal_temp(
-            free_active=free_active,
+            free_active=free_active or early_free_active,
             solar_surplus=solar_surplus,
             peak_active=peak_active,
             forecast_max=snapshot.forecast_max_temp_c,
@@ -166,6 +177,7 @@ class SmartClimateEngine:
             "outdoor_temp_c": snapshot.outdoor_temp_c,
             "duct_temp_c": snapshot.duct_temp_c,
             "hot_duct_reason": hot_duct_reason,
+            "early_free_active": early_free_active,
             "forecast_max_temp_c": snapshot.forecast_max_temp_c,
             "max_indoor_temp_c": max_indoor,
             "max_bedroom_temp_c": max_bedroom,
@@ -210,12 +222,13 @@ class SmartClimateEngine:
             )
             return self._finalize(decision, snapshot, bypass_cycle_guard=True)
 
-        # 5. Priority 2: Free Energy Period Thermal Banking
-        if free_active:
+        # 5. Priority 2: Free Energy Period Thermal Banking (or battery-backed early start)
+        if free_active or early_free_active:
             free_decision = self._evaluate_free_period(
                 snapshot=snapshot,
                 base_flags=base_flags,
                 diag=diag,
+                early_note=early_free_note if early_free_active else None,
             )
             if free_decision is not None:
                 return self._finalize(free_decision, snapshot, bypass_cycle_guard=True)
@@ -356,11 +369,14 @@ class SmartClimateEngine:
         snapshot: ClimateSnapshot,
         base_flags: dict[str, object],
         diag: dict[str, object],
+        early_note: str | None = None,
     ) -> ClimateDecision | None:
         cfg = self.config
         forecast = snapshot.forecast_max_temp_c
         if forecast is None:
             return None
+
+        prefix = f"Early free-period thermal banking ({early_note})" if early_note else "Free energy thermal banking"
 
         if forecast > cfg.free_cool_forecast_threshold_c:
             zone_cmds: list[ZoneCommand] = []
@@ -383,7 +399,7 @@ class SmartClimateEngine:
                 effective_target_temp_c=cfg.free_cool_target_c,
                 zone_commands=tuple(zone_cmds),
                 reason=(
-                    f"Free energy thermal banking: forecast max {forecast:.1f}°C > "
+                    f"{prefix}: forecast max {forecast:.1f}°C > "
                     f"{cfg.free_cool_forecast_threshold_c:.1f}°C; pre-cooling to "
                     f"{cfg.free_cool_target_c:.1f}°C"
                 ),
@@ -408,7 +424,7 @@ class SmartClimateEngine:
                 effective_target_temp_c=cfg.free_heat_target_c,
                 zone_commands=tuple(zone_cmds),
                 reason=(
-                    f"Free energy thermal banking: forecast max {forecast:.1f}°C < "
+                    f"{prefix}: forecast max {forecast:.1f}°C < "
                     f"{cfg.free_heat_forecast_threshold_c:.1f}°C; pre-heating house to "
                     f"{cfg.free_heat_target_c:.1f}°C"
                 ),
@@ -1403,6 +1419,50 @@ class SmartClimateEngine:
                 f"plenum supply air too hot ({duct:.1f}°C vs {ref_temp:.1f}°C indoor)",
             )
 
+        return False, None
+
+    def _check_early_free_period(
+        self,
+        snapshot: ClimateSnapshot,
+        free_active: bool,
+        usable_kwh: float | None,
+    ) -> tuple[bool, str | None]:
+        """Start free-period thermal banking early if ample battery sits before the free window."""
+        cfg = self.config
+        st = self.state
+        if (
+            free_active
+            or not cfg.enable_free_period
+            or not cfg.has_battery
+            or cfg.free_early_start_minutes <= 0
+            or snapshot.battery_soc_pct is None
+        ):
+            st.early_free_active = False
+            return False, None
+
+        early_start = _subtract_minutes(cfg.free_period_start, cfg.free_early_start_minutes)
+        if not in_time_window(snapshot.now.time(), early_start, cfg.free_period_start):
+            st.early_free_active = False
+            return False, None
+
+        start_str = cfg.free_period_start.strftime("%H:%M")
+        if usable_kwh is not None:
+            min_kwh = cfg.free_early_min_usable_kwh
+            threshold = max(0.0, min_kwh - 1.5) if st.early_free_active else min_kwh
+            if usable_kwh >= threshold:
+                st.early_free_active = True
+                return True, f"{usable_kwh:.1f} kWh usable >= {min_kwh:.1f} kWh before {start_str}"
+            st.early_free_active = False
+            return False, None
+
+        # Static SOC % fallback when battery_capacity_kwh is not configured
+        soc = snapshot.battery_soc_pct
+        min_soc = cfg.peak_soc_abundant_pct
+        threshold_soc = max(0.0, min_soc - 10.0) if st.early_free_active else min_soc
+        if soc >= threshold_soc:
+            st.early_free_active = True
+            return True, f"SOC {soc:.0f}% >= {min_soc:.0f}% before {start_str}"
+        st.early_free_active = False
         return False, None
 
     def _update_solar_surplus(self, pv_power_kw: float | None) -> bool:

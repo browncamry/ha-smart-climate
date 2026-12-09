@@ -6,7 +6,7 @@ from enum import StrEnum
 
 DOMAIN = "smart_climate"
 NAME = "Smart Climate Optimizer"
-VERSION = "0.5.1"
+VERSION = "0.5.2"
 
 PLATFORMS: list[str] = ["sensor", "binary_sensor", "switch", "number"]
 
@@ -77,6 +77,8 @@ CONF_FREE_COOL_FORECAST_THRESHOLD = "free_cool_forecast_threshold"
 CONF_FREE_COOL_TARGET = "free_cool_target"
 CONF_FREE_HEAT_FORECAST_THRESHOLD = "free_heat_forecast_threshold"
 CONF_FREE_HEAT_TARGET = "free_heat_target"
+CONF_FREE_EARLY_START_MINUTES = "free_early_start_minutes"
+CONF_FREE_EARLY_MIN_USABLE_KWH = "free_early_min_usable_kwh"
 CONF_PV_SURPLUS_KW = "pv_surplus_kw"
 CONF_PV_SURPLUS_EXIT_KW = "pv_surplus_exit_kw"
 CONF_PEAK_SOC_MIN = "peak_soc_min"
@@ -143,6 +145,8 @@ DEFAULT_FREE_COOL_FORECAST_THRESHOLD = 24.0
 DEFAULT_FREE_COOL_TARGET = 20.0
 DEFAULT_FREE_HEAT_FORECAST_THRESHOLD = 16.0
 DEFAULT_FREE_HEAT_TARGET = 23.0
+DEFAULT_FREE_EARLY_START_MINUTES = 60
+DEFAULT_FREE_EARLY_MIN_USABLE_KWH = 9.0
 DEFAULT_PV_SURPLUS_KW = 5.0
 DEFAULT_PV_SURPLUS_EXIT_KW = 3.5
 DEFAULT_PEAK_SOC_MIN = 57.0
