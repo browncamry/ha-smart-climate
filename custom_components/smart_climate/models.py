@@ -6,12 +6,14 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, time
 
 from .const import (
+    DEFAULT_ADAPTIVE_CO2_ENABLED,
     DEFAULT_BASE_IDEAL_TEMP,
     DEFAULT_BATTERY_RESERVE_SOC,
     DEFAULT_COLD_ALERT_TEMP,
     DEFAULT_COOL_LIVING_IN_PEAK,
     DEFAULT_ECONOMIZER_DELTA_C,
     DEFAULT_ECONOMIZER_TRIGGER_TEMP,
+    DEFAULT_ENABLE_COMFORT_FAN,
     DEFAULT_ENABLE_FREE_PERIOD,
     DEFAULT_ENABLE_MORNING_WARMUP,
     DEFAULT_ENABLE_OVERNIGHT_HEATING,
@@ -24,8 +26,10 @@ from .const import (
     DEFAULT_HAS_FRESH_AIR_INTAKE,
     DEFAULT_HIGH_USAGE_DURATION_MIN,
     DEFAULT_HIGH_USAGE_LIMIT_KW,
+    DEFAULT_HOT_DUCT_BACKOFF_MINUTES,
     DEFAULT_HVAC_POWER_KW_DUCTED,
     DEFAULT_HVAC_TOPOLOGY,
+    DEFAULT_MAX_VENT_SUPPLY_TEMP,
     DEFAULT_MIN_CYCLE_MINUTES,
     DEFAULT_MIN_OFF_MINUTES,
     DEFAULT_MIN_RUN_MINUTES,
@@ -125,6 +129,7 @@ class ClimateSnapshot:
 
     # Outdoor & Weather (normalized to °C)
     outdoor_temp_c: float | None = None
+    duct_temp_c: float | None = None  # Supply / in-duct air temp (auto-read from iZone supply_temperature)
     forecast_max_temp_c: float | None = None
 
     # Room environmental sensors (optional; lists allow multiple rooms)
@@ -146,6 +151,8 @@ class ClimateConfig:
 
     # Feature toggles
     has_fresh_air_intake: bool = DEFAULT_HAS_FRESH_AIR_INTAKE
+    enable_comfort_fan: bool = DEFAULT_ENABLE_COMFORT_FAN
+    adaptive_co2_enabled: bool = DEFAULT_ADAPTIVE_CO2_ENABLED
     enable_free_period: bool = DEFAULT_ENABLE_FREE_PERIOD
     enable_overnight_heating: bool = DEFAULT_ENABLE_OVERNIGHT_HEATING
     enable_morning_warmup: bool = DEFAULT_ENABLE_MORNING_WARMUP
@@ -198,6 +205,8 @@ class ClimateConfig:
     vent_damper_mild_pct: int = DEFAULT_VENT_DAMPER_MILD_PCT
     vent_damper_warm_pct: int = DEFAULT_VENT_DAMPER_WARM_PCT
     vent_max_fan_mode: str = DEFAULT_VENT_MAX_FAN_MODE
+    max_vent_supply_temp_c: float = DEFAULT_MAX_VENT_SUPPLY_TEMP
+    hot_duct_backoff_minutes: int = DEFAULT_HOT_DUCT_BACKOFF_MINUTES
     economizer_trigger_temp_c: float = DEFAULT_ECONOMIZER_TRIGGER_TEMP
     economizer_delta_c: float = DEFAULT_ECONOMIZER_DELTA_C
 
@@ -225,8 +234,12 @@ class EngineState:
     high_usage_since: datetime | None = None
     solar_surplus_active: bool = False
     ventilation_active: bool = False
+    comfort_fan_active: bool = False
     dry_active: bool = False
     economizer_active: bool = False
+    fan_only_started_at: datetime | None = None
+    hot_duct_backoff_until: datetime | None = None
+    last_cool_ended_at: datetime | None = None
     cold_alert_latched: bool = False
     last_alert_reset_date: date | None = None
     override_until: datetime | None = None
@@ -261,6 +274,7 @@ class ClimateDecision:
     solar_surplus_active: bool = False
     economizer_available: bool = False
     high_usage_guard_active: bool = False
+    hot_duct_protection_active: bool = False
     cold_room_alert: bool = False
     cycle_guard_held: bool = False
 

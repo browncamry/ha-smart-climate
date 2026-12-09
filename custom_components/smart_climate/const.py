@@ -6,7 +6,7 @@ from enum import StrEnum
 
 DOMAIN = "smart_climate"
 NAME = "Smart Climate Optimizer"
-VERSION = "0.4.3"
+VERSION = "0.5.0"
 
 PLATFORMS: list[str] = ["sensor", "binary_sensor", "switch", "number"]
 
@@ -39,6 +39,7 @@ CONF_GRID_INVERT_SIGN = "grid_invert_sign"
 # Config entry keys - Environment & Weather
 CONF_WEATHER_ENTITY = "weather_entity"
 CONF_OUTDOOR_TEMP_SENSOR = "outdoor_temp_sensor"
+CONF_DUCT_TEMP_SENSOR = "duct_temp_sensor"
 CONF_FORECAST_MAX_SENSOR = "forecast_max_sensor"
 CONF_CO2_SENSORS = "co2_sensors"
 CONF_HUMIDITY_SENSORS = "humidity_sensors"
@@ -49,6 +50,8 @@ CONF_LIVING_TEMP_SENSORS = "living_temp_sensors"
 CONF_DRY_RUN = "dry_run"
 CONF_AUTOMATION_ENABLED = "automation_enabled"
 CONF_HAS_FRESH_AIR_INTAKE = "has_fresh_air_intake"
+CONF_ENABLE_COMFORT_FAN = "enable_comfort_fan"
+CONF_ADAPTIVE_CO2_ENABLED = "adaptive_co2_enabled"
 CONF_ENABLE_FREE_PERIOD = "enable_free_period"
 CONF_ENABLE_OVERNIGHT_HEATING = "enable_overnight_heating"
 CONF_ENABLE_MORNING_WARMUP = "enable_morning_warmup"
@@ -88,6 +91,7 @@ CONF_MIN_VENT_TEMP_NIGHT = "min_vent_temp_night"
 CONF_VENT_DAMPER_MILD_PCT = "vent_damper_mild_pct"
 CONF_VENT_DAMPER_WARM_PCT = "vent_damper_warm_pct"
 CONF_VENT_MAX_FAN_MODE = "vent_max_fan_mode"
+CONF_MAX_VENT_SUPPLY_TEMP = "max_vent_supply_temp"
 CONF_ECONOMIZER_TRIGGER_TEMP = "economizer_trigger_temp"
 CONF_ECONOMIZER_DELTA_C = "economizer_delta_c"
 CONF_TEMP_HYSTERESIS = "temp_hysteresis"
@@ -113,6 +117,8 @@ DEFAULT_ZONE_ACTIVE_HVAC_MODE = "auto_detect"  # Picks heat_cool if zone support
 DEFAULT_DRY_RUN = True  # Safe default: observe/advise before active control
 DEFAULT_AUTOMATION_ENABLED = True
 DEFAULT_HAS_FRESH_AIR_INTAKE = False  # Most residential ducted/split HVACs are recirculating
+DEFAULT_ENABLE_COMFORT_FAN = True
+DEFAULT_ADAPTIVE_CO2_ENABLED = True
 DEFAULT_ENABLE_FREE_PERIOD = True
 DEFAULT_ENABLE_OVERNIGHT_HEATING = True
 DEFAULT_ENABLE_MORNING_WARMUP = True
@@ -157,6 +163,8 @@ DEFAULT_MIN_VENT_TEMP_NIGHT = 20.0
 DEFAULT_VENT_DAMPER_MILD_PCT = 80
 DEFAULT_VENT_DAMPER_WARM_PCT = 100
 DEFAULT_VENT_MAX_FAN_MODE = "high"
+DEFAULT_MAX_VENT_SUPPLY_TEMP = 27.5
+DEFAULT_HOT_DUCT_BACKOFF_MINUTES = 30
 DEFAULT_ECONOMIZER_TRIGGER_TEMP = 24.5
 DEFAULT_ECONOMIZER_DELTA_C = 2.0
 DEFAULT_TEMP_HYSTERESIS = 0.5
@@ -190,6 +198,8 @@ class StrategyMode(StrEnum):
     OVERNIGHT_HEAT = "overnight_heat"
     MORNING_WARMUP = "morning_warmup"
     ECONOMIZER_FREE_COOL = "economizer_free_cool"
+    RESIDUAL_COLD_FLUSH = "residual_cold_flush"
+    COMFORT_FAN_BREEZE = "comfort_fan_breeze"
     AIR_QUALITY_DRY = "air_quality_dry"
     AIR_QUALITY_VENT = "air_quality_vent"
     IDLE = "idle"

@@ -10,6 +10,9 @@
         "data": {
           "hvac_topology": "HVAC System Type",
           "has_fresh_air_intake": "Has Fresh-Air / Economizer Intake Damper (leave OFF for recirculating systems)",
+          "enable_comfort_fan": "Enable Mild-Warm Comfort Fan (requires safe in-duct supply temperature)",
+          "adaptive_co2_enabled": "Tighten CO2 Target When Rooms Are Warm (-100 to -150 ppm)",
+          "max_vent_supply_temp": "Maximum Safe Supply Air Temp for Comfort Fan (°C)",
           "enable_free_period": "Enable Free-Energy Window Thermal Banking",
           "enable_overnight_heating": "Enable Overnight Heating Schedule",
           "dry_run": "Start in Dry-Run Mode (Advise Only)"
@@ -46,6 +49,7 @@
           "weather_entity": "Weather Entity (auto-reads daily forecast high & outdoor temp)",
           "forecast_max_sensor": "Dedicated Forecast Max Temperature Sensor (optional override)",
           "outdoor_temp_sensor": "Outdoor / Alfresco Temperature Sensor (for economizer free cooling)",
+          "duct_temp_sensor": "In-Duct / Supply Air Temperature Sensor (optional — auto-detected from iZone supply_temperature)",
           "bedroom_temp_sensors": "Additional Bedroom Temperature Sensors",
           "living_temp_sensors": "Additional Living Room Temperature Sensors",
           "co2_sensors": "CO2 Sensors (ppm, optional)",
@@ -94,6 +98,9 @@
         "description": "Adjust energy windows, battery/grid policies, and optimization thresholds.",
         "data": {
           "has_fresh_air_intake": "Has Fresh-Air / Economizer Intake Damper (leave OFF for recirculating systems)",
+          "enable_comfort_fan": "Enable Mild-Warm Comfort Fan (requires safe in-duct supply temperature)",
+          "adaptive_co2_enabled": "Tighten CO2 Target When Rooms Are Warm (-100 to -150 ppm)",
+          "max_vent_supply_temp": "Maximum Safe Supply Air Temp for Comfort Fan (°C)",
           "enable_free_period": "Enable Free-Energy Window Thermal Banking",
           "free_period_start": "Free Energy Period Start",
           "free_period_end": "Free Energy Period End",

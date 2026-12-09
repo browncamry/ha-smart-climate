@@ -123,6 +123,8 @@ views:
             name: Economizer Free Cooling Available
           - entity: binary_sensor.smart_climate_optimizer_high_usage_guard_active
             name: High Usage Guard Active
+          - entity: binary_sensor.smart_climate_optimizer_hot_duct_protection_active
+            name: Hot Duct Protection Active
           - entity: binary_sensor.smart_climate_optimizer_overnight_cold_room_alert
             name: Overnight Cold Room Alert
           # Optional — created automatically when Battery Capacity (kWh) is configured:

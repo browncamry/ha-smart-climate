@@ -122,12 +122,17 @@ class SmartClimateEngine:
         )
         min_living = min(living_temps) if living_temps else None
 
-        # Economizer availability (for diagnostics & Priority 6)
+        # Check economizer availability & supply/in-duct temperature safety
         min_vent_temp = cfg.min_vent_temp_night_c if night_quiet else cfg.min_vent_temp_day_c
         economizer_available = self._is_economizer_available(
             max_indoor=max_indoor,
             outdoor_temp=snapshot.outdoor_temp_c,
             min_vent_temp=min_vent_temp,
+        )
+        ref_temp_for_duct = max_bedroom if max_bedroom is not None else max_indoor
+        hot_duct_blocked, hot_duct_reason = self._check_duct_safety(
+            snapshot=snapshot,
+            ref_temp=ref_temp_for_duct,
         )
 
         # Track sustained high grid import / consumption during peak hours
@@ -143,6 +148,7 @@ class SmartClimateEngine:
             "solar_surplus_active": solar_surplus,
             "economizer_available": economizer_available,
             "high_usage_guard_active": high_usage_tripped,
+            "hot_duct_protection_active": hot_duct_blocked,
             "cold_room_alert": cold_alert_active,
             "usable_battery_kwh": usable_kwh,
             "projected_end_of_peak_soc_pct": projected_soc_pct,
@@ -158,6 +164,8 @@ class SmartClimateEngine:
             "estimated_battery_hvac_runtime_h": est_runtime_h,
             "effective_import_kw": effective_import_kw,
             "outdoor_temp_c": snapshot.outdoor_temp_c,
+            "duct_temp_c": snapshot.duct_temp_c,
+            "hot_duct_reason": hot_duct_reason,
             "forecast_max_temp_c": snapshot.forecast_max_temp_c,
             "max_indoor_temp_c": max_indoor,
             "max_bedroom_temp_c": max_bedroom,
@@ -264,7 +272,7 @@ class SmartClimateEngine:
             if heat_decision is not None:
                 return self._finalize(heat_decision, snapshot)
 
-        # 9. Priority 6: Free-Cooling Economizer, Dehumidification (dry), & Air Quality Vent
+        # 9. Priority 6: Residual Cold Flush, Economizer, Dehumidification, CO2 & Comfort Fan
         aq_decision = self._evaluate_economizer_and_air_quality(
             snapshot=snapshot,
             max_indoor=max_indoor,
@@ -274,13 +282,18 @@ class SmartClimateEngine:
             night_quiet=night_quiet,
             peak_active=peak_active,
             economizer_available=economizer_available,
+            hot_duct_blocked=hot_duct_blocked,
             usable_kwh=usable_kwh,
             projected_soc=projected_soc_pct,
             base_flags=base_flags,
             diag=diag,
         )
         if aq_decision is not None:
-            return self._finalize(aq_decision, snapshot)
+            bypass_for_flush = (
+                aq_decision.strategy == StrategyMode.RESIDUAL_COLD_FLUSH
+                and st.last_strategy in TIMED_WINDOW_STRATEGIES
+            )
+            return self._finalize(aq_decision, snapshot, bypass_cycle_guard=bypass_for_flush)
 
         # 10. Default Idle / Peak Protection
         if peak_blocked_reason is not None and max_bedroom is not None and max_bedroom > ideal_temp:
@@ -302,7 +315,9 @@ class SmartClimateEngine:
             )
         else:
             idle_reason = "Indoor comfort and air quality within targets; HVAC idle"
-            if (
+            if hot_duct_blocked and hot_duct_reason:
+                idle_reason += f" ({hot_duct_reason})"
+            elif (
                 economizer_available
                 and not cfg.has_fresh_air_intake
                 and snapshot.outdoor_temp_c is not None
@@ -844,6 +859,7 @@ class SmartClimateEngine:
         night_quiet: bool,
         peak_active: bool,
         economizer_available: bool,
+        hot_duct_blocked: bool,
         usable_kwh: float | None,
         projected_soc: float | None,
         base_flags: dict[str, object],
@@ -851,6 +867,7 @@ class SmartClimateEngine:
     ) -> ClimateDecision | None:
         cfg = self.config
         st = self.state
+        now = snapshot.now
         ref_temp = max_bedroom if max_bedroom is not None else max_indoor
         fan_mode = self._select_vent_fan_mode(
             ref_temp,
@@ -863,15 +880,68 @@ class SmartClimateEngine:
             else cfg.vent_damper_mild_pct
         )
 
-        def _multi_split_cmds(mode: str) -> tuple[ZoneCommand, ...]:
+        def _multi_split_cmds(mode: str, fan: str | None = None) -> tuple[ZoneCommand, ...]:
             if cfg.hvac_topology != HvacTopology.MULTI_SPLIT:
                 return ()
             return tuple(
-                ZoneCommand(z.entity_id, mode, None, fan_mode=fan_mode) for z in snapshot.zones
+                ZoneCommand(z.entity_id, mode, None, fan_mode=fan or fan_mode)
+                for z in snapshot.zones
             )
 
-        # 6a. Free-Cooling Economizer (only drives HVAC fan if fresh-air intake damper is installed)
-        if economizer_available and cfg.has_fresh_air_intake:
+        # 6a. Post-Cooling Residual Cold Flush (harvest leftover cold coil/duct air on low fan)
+        duct = snapshot.duct_temp_c
+        was_cooling_recently = (
+            st.last_strategy
+            in (
+                StrategyMode.FREE_PERIOD_PRECOOL,
+                StrategyMode.SOLAR_SURPLUS_COOL,
+                StrategyMode.PEAK_BATTERY_COOL,
+                StrategyMode.STANDARD_COMFORT_COOL,
+                StrategyMode.RESIDUAL_COLD_FLUSH,
+            )
+            or (
+                st.last_cool_ended_at is not None
+                and (now - st.last_cool_ended_at) <= timedelta(minutes=15)
+            )
+        )
+        flush_elapsed_ok = (
+            st.last_strategy != StrategyMode.RESIDUAL_COLD_FLUSH
+            or st.fan_only_started_at is None
+            or (now - st.fan_only_started_at) <= timedelta(minutes=15)
+        )
+        if (
+            duct is not None
+            and min_indoor is not None
+            and not hot_duct_blocked
+            and was_cooling_recently
+            and flush_elapsed_ok
+            and duct < cfg.base_ideal_temp_c
+        ):
+            flush_exit = (
+                min_indoor - 0.8
+                if st.last_strategy == StrategyMode.RESIDUAL_COLD_FLUSH
+                else min_indoor - 2.0
+            )
+            if duct <= flush_exit:
+                st.ventilation_active = True
+                st.dry_active = False
+                return ClimateDecision(
+                    strategy=StrategyMode.RESIDUAL_COLD_FLUSH,
+                    recommended_hvac_mode="fan_only",
+                    recommended_fan_mode="low",
+                    effective_target_temp_c=None,
+                    zone_commands=_multi_split_cmds("fan_only", fan="low"),
+                    damper_max_pct=cfg.vent_damper_warm_pct,
+                    reason=(
+                        f"Post-cooling residual cold flush: supply air {duct:.1f}°C is "
+                        f"{min_indoor - duct:.1f}°C cooler than rooms ({min_indoor:.1f}°C)"
+                    ),
+                    diagnostics=diag,
+                    **base_flags,
+                )
+
+        # 6b. Free-Cooling Economizer (only drives HVAC fan if fresh-air intake damper is installed)
+        if economizer_available and cfg.has_fresh_air_intake and not hot_duct_blocked:
             st.economizer_active = True
             st.ventilation_active = True
             st.dry_active = False
@@ -892,23 +962,48 @@ class SmartClimateEngine:
             )
         st.economizer_active = False
 
-        # 6b & 6c. CO2, Room Mixing & Humidity Ventilation / Dry Mode
+        # 6c. CO2 (adaptive when warm), Room Mixing & Humidity Ventilation / Dry Mode
         temp_safe_for_vent = (
             (ref_temp is not None and ref_temp > min_vent_temp)
             or (snapshot.outdoor_temp_c is not None and snapshot.outdoor_temp_c > min_vent_temp)
         )
         if not temp_safe_for_vent:
             st.ventilation_active = False
+            st.comfort_fan_active = False
             st.dry_active = False
             return None
 
+        outdoor_not_hotter = (
+            snapshot.outdoor_temp_c is None
+            or ref_temp is None
+            or snapshot.outdoor_temp_c <= ref_temp
+        )
+
+        # Dynamically tighten CO2 target when slightly warm & supply/outdoor air is safe
+        effective_co2_target = cfg.target_co2_ppm
+        if (
+            cfg.adaptive_co2_enabled
+            and not hot_duct_blocked
+            and ref_temp is not None
+            and (duct is not None or outdoor_not_hotter)
+        ):
+            if cfg.base_ideal_temp_c + 2.0 <= ref_temp <= cfg.max_vent_supply_temp_c:
+                effective_co2_target = max(550.0, cfg.target_co2_ppm - 150.0)
+            elif cfg.base_ideal_temp_c + 1.0 <= ref_temp <= cfg.max_vent_supply_temp_c:
+                effective_co2_target = max(550.0, cfg.target_co2_ppm - 100.0)
+        diag["effective_co2_target_ppm"] = effective_co2_target
+
         max_co2 = max(snapshot.co2_readings_ppm) if snapshot.co2_readings_ppm else None
         co2_threshold = (
-            cfg.target_co2_ppm - cfg.co2_hysteresis_ppm
+            effective_co2_target - cfg.co2_hysteresis_ppm
             if st.ventilation_active
-            else cfg.target_co2_ppm
+            else effective_co2_target
         )
-        co2_high = max_co2 is not None and max_co2 > co2_threshold
+        if hot_duct_blocked:
+            # Never blow hot attic air for normal/adaptive CO2; only allow severe emergency CO2
+            co2_high = max_co2 is not None and max_co2 > (cfg.target_co2_ppm + 200.0)
+        else:
+            co2_high = max_co2 is not None and max_co2 > co2_threshold
 
         warm_threshold = 25.5 if st.ventilation_active else 26.0
         indoor_spread = (
@@ -916,22 +1011,19 @@ class SmartClimateEngine:
             if (max_indoor is not None and min_indoor is not None)
             else 0.0
         )
-        outdoor_not_hotter = (
-            snapshot.outdoor_temp_c is None
-            or ref_temp is None
-            or snapshot.outdoor_temp_c <= ref_temp
-        )
-        if cfg.has_fresh_air_intake:
+        if hot_duct_blocked:
+            room_warm = False
+        elif cfg.has_fresh_air_intake:
             room_warm = ref_temp is not None and ref_temp > warm_threshold and outdoor_not_hotter
         else:
-            # Recirculating systems only mix warm rooms when another zone is cooler
-            # and outdoor/attic isn't hotter than indoors
+            # Recirculating systems mix warm rooms when another zone is cooler
+            # and outdoor/ducts aren't hotter than indoors
             spread_threshold = 1.5 if st.ventilation_active else 2.5
             room_warm = (
                 ref_temp is not None
                 and ref_temp > warm_threshold
                 and indoor_spread >= spread_threshold
-                and outdoor_not_hotter
+                and (duct is not None or outdoor_not_hotter)
             )
 
         max_hum = max(snapshot.humidity_readings_pct) if snapshot.humidity_readings_pct else None
@@ -942,11 +1034,6 @@ class SmartClimateEngine:
         )
         hum_threshold = hum_target - cfg.humidity_hysteresis_pct if st.dry_active else hum_target
         hum_high = max_hum is not None and max_hum > hum_threshold
-
-        if not (co2_high or room_warm or hum_high):
-            st.ventilation_active = False
-            st.dry_active = False
-            return None
 
         soc = snapshot.battery_soc_pct
         if not peak_active:
@@ -965,6 +1052,7 @@ class SmartClimateEngine:
         if hum_high and can_run_dry:
             st.dry_active = True
             st.ventilation_active = True
+            st.comfort_fan_active = False
             return ClimateDecision(
                 strategy=StrategyMode.AIR_QUALITY_DRY,
                 recommended_hvac_mode="dry",
@@ -980,33 +1068,88 @@ class SmartClimateEngine:
                 **base_flags,
             )
 
-        st.dry_active = False
-        st.ventilation_active = True
-        triggers: list[str] = []
-        if co2_high and max_co2 is not None:
-            triggers.append(f"CO2 {max_co2:.0f} ppm > {cfg.target_co2_ppm:.0f}")
-        if room_warm and ref_temp is not None:
-            if cfg.has_fresh_air_intake:
-                triggers.append(f"room temp {ref_temp:.1f}°C > 26°C")
-            else:
-                triggers.append(
-                    f"recirculating balance ({indoor_spread:.1f}°C spread: "
-                    f"{min_indoor:.1f}°C -> {ref_temp:.1f}°C)"
-                )
-        if hum_high and max_hum is not None:
-            triggers.append(f"humidity {max_hum:.0f}% (fan fallback during peak)")
+        if co2_high or room_warm or (hum_high and not hot_duct_blocked):
+            st.dry_active = False
+            st.ventilation_active = True
+            st.comfort_fan_active = False
+            triggers: list[str] = []
+            if co2_high and max_co2 is not None:
+                if effective_co2_target < cfg.target_co2_ppm and not hot_duct_blocked:
+                    triggers.append(
+                        f"CO2 {max_co2:.0f} ppm > {effective_co2_target:.0f} adaptive target"
+                    )
+                else:
+                    triggers.append(f"CO2 {max_co2:.0f} ppm > {cfg.target_co2_ppm:.0f}")
+            if room_warm and ref_temp is not None:
+                if cfg.has_fresh_air_intake:
+                    triggers.append(f"room temp {ref_temp:.1f}°C > 26°C")
+                else:
+                    triggers.append(
+                        f"recirculating balance ({indoor_spread:.1f}°C spread: "
+                        f"{min_indoor:.1f}°C -> {ref_temp:.1f}°C)"
+                    )
+            if hum_high and max_hum is not None:
+                triggers.append(f"humidity {max_hum:.0f}% (fan fallback during peak)")
+            supply_note = f", supply {duct:.1f}°C" if duct is not None else ""
 
-        return ClimateDecision(
-            strategy=StrategyMode.AIR_QUALITY_VENT,
-            recommended_hvac_mode="fan_only",
-            recommended_fan_mode=fan_mode,
-            effective_target_temp_c=None,
-            zone_commands=_multi_split_cmds("fan_only"),
-            damper_max_pct=damper_max,
-            reason=f"Smart ventilation ({', '.join(triggers)})",
-            diagnostics=diag,
-            **base_flags,
-        )
+            return ClimateDecision(
+                strategy=StrategyMode.AIR_QUALITY_VENT,
+                recommended_hvac_mode="fan_only",
+                recommended_fan_mode=fan_mode,
+                effective_target_temp_c=None,
+                zone_commands=_multi_split_cmds("fan_only"),
+                damper_max_pct=damper_max,
+                reason=f"Smart ventilation ({', '.join(triggers)}{supply_note})",
+                diagnostics=diag,
+                **base_flags,
+            )
+
+        # 6d. Mild-Warm Comfort Fan (requires verified cool/safe in-duct supply temp)
+        if (
+            cfg.enable_comfort_fan
+            and not night_quiet
+            and not hot_duct_blocked
+            and duct is not None
+            and ref_temp is not None
+        ):
+            enter_temp = cfg.base_ideal_temp_c + 1.0
+            exit_temp = cfg.base_ideal_temp_c + 0.5
+            in_warm_band = (
+                (exit_temp <= ref_temp <= cfg.max_vent_supply_temp_c)
+                if st.comfort_fan_active
+                else (enter_temp <= ref_temp <= cfg.max_vent_supply_temp_c)
+            )
+            supply_cool_enough = (
+                duct <= ref_temp + 0.5 if st.comfort_fan_active else duct <= ref_temp
+            )
+            if in_warm_band and supply_cool_enough:
+                st.comfort_fan_active = True
+                st.ventilation_active = True
+                st.dry_active = False
+                breeze_fan = self._select_vent_fan_mode(
+                    ref_temp,
+                    night_quiet=False,
+                    max_fan_mode=cfg.vent_max_fan_mode,
+                )
+                return ClimateDecision(
+                    strategy=StrategyMode.COMFORT_FAN_BREEZE,
+                    recommended_hvac_mode="fan_only",
+                    recommended_fan_mode=breeze_fan,
+                    effective_target_temp_c=None,
+                    zone_commands=_multi_split_cmds("fan_only", fan=breeze_fan),
+                    damper_max_pct=cfg.vent_damper_warm_pct,
+                    reason=(
+                        f"Comfort breeze: indoor {ref_temp:.1f}°C with safe supply air "
+                        f"{duct:.1f}°C (no compressor)"
+                    ),
+                    diagnostics=diag,
+                    **base_flags,
+                )
+
+        st.ventilation_active = False
+        st.comfort_fan_active = False
+        st.dry_active = False
+        return None
 
     # ------------------------------------------------------------------
     # State helpers & anti-short-cycling
@@ -1173,12 +1316,71 @@ class SmartClimateEngine:
 
         if prev_mode != new_mode:
             st.last_mode_change_at = now
+            if prev_mode == "cool":
+                st.last_cool_ended_at = now
+        if new_mode == "fan_only":
+            if st.fan_only_started_at is None:
+                st.fan_only_started_at = now
+        else:
+            st.fan_only_started_at = None
         st.last_commanded_hvac_mode = new_mode
         st.last_strategy = decision.strategy
         active_ids = tuple(z.entity_id for z in decision.zone_commands if z.hvac_mode != "off")
         if active_ids:
             st.last_active_zone_ids = active_ids
         return decision
+
+    def _check_duct_safety(
+        self, snapshot: ClimateSnapshot, ref_temp: float | None
+    ) -> tuple[bool, str | None]:
+        """Verify in-duct supply temperature is not too hot before/during fan_only operation."""
+        cfg = self.config
+        st = self.state
+        now = snapshot.now
+
+        if st.hot_duct_backoff_until is not None:
+            if now < st.hot_duct_backoff_until:
+                return (
+                    True,
+                    f"hot-duct protection backoff until {st.hot_duct_backoff_until.strftime('%H:%M')}",
+                )
+            st.hot_duct_backoff_until = None
+
+        duct = snapshot.duct_temp_c
+        if duct is None:
+            return False, None
+
+        is_fan_moving = (
+            st.fan_only_started_at is not None
+            and (now - st.fan_only_started_at) >= timedelta(minutes=2)
+        )
+
+        # 1. Absolute ceiling: never blow supply air at or above max_vent_supply_temp_c
+        if duct >= cfg.max_vent_supply_temp_c:
+            if is_fan_moving:
+                st.hot_duct_backoff_until = now + timedelta(minutes=cfg.hot_duct_backoff_minutes)
+            return (
+                True,
+                f"supply air too hot ({duct:.1f}°C >= {cfg.max_vent_supply_temp_c:.1f}°C limit)",
+            )
+
+        # 2. Live moving supply air: abort & back off 30 min if warmer than indoor rooms
+        if is_fan_moving and ref_temp is not None and duct > ref_temp + 0.5:
+            st.hot_duct_backoff_until = now + timedelta(minutes=cfg.hot_duct_backoff_minutes)
+            return (
+                True,
+                f"moving supply air ({duct:.1f}°C) warmer than indoor ({ref_temp:.1f}°C); "
+                f"backing off {cfg.hot_duct_backoff_minutes} min",
+            )
+
+        # 3. Stagnant plenum air before fan starts: don't even try if plenum is baking hot
+        if not is_fan_moving and ref_temp is not None and duct > ref_temp + 2.5:
+            return (
+                True,
+                f"plenum supply air too hot ({duct:.1f}°C vs {ref_temp:.1f}°C indoor)",
+            )
+
+        return False, None
 
     def _update_solar_surplus(self, pv_power_kw: float | None) -> bool:
         if pv_power_kw is None:

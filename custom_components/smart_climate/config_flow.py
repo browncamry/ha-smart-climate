@@ -12,6 +12,7 @@ from homeassistant.data_entry_flow import FlowResult
 from homeassistant.helpers import selector
 
 from .const import (
+    CONF_ADAPTIVE_CO2_ENABLED,
     CONF_BASE_IDEAL_TEMP,
     CONF_BATTERY_CAPACITY_KWH,
     CONF_BATTERY_RESERVE_SOC,
@@ -25,7 +26,9 @@ from .const import (
     CONF_DAMPER_MAX_ENTITIES,
     CONF_DAMPER_MIN_ENTITIES,
     CONF_DRY_RUN,
+    CONF_DUCT_TEMP_SENSOR,
     CONF_ECONOMIZER_DELTA_C,
+    CONF_ENABLE_COMFORT_FAN,
     CONF_ENABLE_FREE_PERIOD,
     CONF_ENABLE_MORNING_WARMUP,
     CONF_ENABLE_OVERNIGHT_HEATING,
@@ -44,6 +47,7 @@ from .const import (
     CONF_LIVING_TEMP_SENSORS,
     CONF_LIVING_ZONES,
     CONF_MAIN_CLIMATE,
+    CONF_MAX_VENT_SUPPLY_TEMP,
     CONF_MIN_OFF_MINUTES,
     CONF_MIN_RUN_MINUTES,
     CONF_OUTDOOR_TEMP_SENSOR,
@@ -66,11 +70,13 @@ from .const import (
     CONF_VENT_DAMPER_WARM_PCT,
     CONF_VENT_MAX_FAN_MODE,
     CONF_WEATHER_ENTITY,
+    DEFAULT_ADAPTIVE_CO2_ENABLED,
     DEFAULT_BASE_IDEAL_TEMP,
     DEFAULT_BATTERY_RESERVE_SOC,
     DEFAULT_COOL_LIVING_IN_PEAK,
     DEFAULT_DRY_RUN,
     DEFAULT_ECONOMIZER_DELTA_C,
+    DEFAULT_ENABLE_COMFORT_FAN,
     DEFAULT_ENABLE_FREE_PERIOD,
     DEFAULT_ENABLE_MORNING_WARMUP,
     DEFAULT_ENABLE_OVERNIGHT_HEATING,
@@ -85,6 +91,7 @@ from .const import (
     DEFAULT_HVAC_POWER_KW_MULTI,
     DEFAULT_HVAC_POWER_KW_SINGLE,
     DEFAULT_HVAC_TOPOLOGY,
+    DEFAULT_MAX_VENT_SUPPLY_TEMP,
     DEFAULT_MIN_OFF_MINUTES,
     DEFAULT_MIN_RUN_MINUTES,
     DEFAULT_OVERNIGHT_END,
@@ -367,6 +374,7 @@ class SmartClimateConfigFlow(ConfigFlow, domain=DOMAIN):
                 CONF_WEATHER_ENTITY,
                 CONF_FORECAST_MAX_SENSOR,
                 CONF_OUTDOOR_TEMP_SENSOR,
+                CONF_DUCT_TEMP_SENSOR,
             ):
                 self._data.pop(key, None)
             self._data.update(user_input)
@@ -377,6 +385,9 @@ class SmartClimateConfigFlow(ConfigFlow, domain=DOMAIN):
                 _opt_entity_key(self._data, CONF_WEATHER_ENTITY): _entity_selector("weather"),
                 _opt_entity_key(self._data, CONF_FORECAST_MAX_SENSOR): _entity_selector("sensor"),
                 _opt_entity_key(self._data, CONF_OUTDOOR_TEMP_SENSOR): _entity_selector(
+                    "sensor", device_class="temperature"
+                ),
+                _opt_entity_key(self._data, CONF_DUCT_TEMP_SENSOR): _entity_selector(
                     "sensor", device_class="temperature"
                 ),
                 _opt_entity_key(self._data, CONF_BEDROOM_TEMP_SENSORS, multiple=True): (
@@ -654,6 +665,20 @@ class SmartClimateOptionsFlow(OptionsFlow):
                 CONF_HAS_FRESH_AIR_INTAKE,
                 default=bool(current.get(CONF_HAS_FRESH_AIR_INTAKE, DEFAULT_HAS_FRESH_AIR_INTAKE)),
             ): selector.BooleanSelector(),
+            vol.Required(
+                CONF_ENABLE_COMFORT_FAN,
+                default=bool(current.get(CONF_ENABLE_COMFORT_FAN, DEFAULT_ENABLE_COMFORT_FAN)),
+            ): selector.BooleanSelector(),
+            vol.Required(
+                CONF_ADAPTIVE_CO2_ENABLED,
+                default=bool(current.get(CONF_ADAPTIVE_CO2_ENABLED, DEFAULT_ADAPTIVE_CO2_ENABLED)),
+            ): selector.BooleanSelector(),
+            vol.Required(
+                CONF_MAX_VENT_SUPPLY_TEMP,
+                default=float(
+                    current.get(CONF_MAX_VENT_SUPPLY_TEMP, DEFAULT_MAX_VENT_SUPPLY_TEMP)
+                ),
+            ): _number_selector(22.0, 32.0, 0.5),
             vol.Required(
                 CONF_ENABLE_FREE_PERIOD,
                 default=bool(current.get(CONF_ENABLE_FREE_PERIOD, DEFAULT_ENABLE_FREE_PERIOD)),

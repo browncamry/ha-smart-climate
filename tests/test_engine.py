@@ -627,6 +627,136 @@ class TestSmartClimateEngine(unittest.TestCase):
         self.assertEqual(dec_peak.strategy, StrategyMode.PEAK_GRID_PROTECT)
         self.assertEqual(dec_peak.recommended_hvac_mode, "off")
 
+    def test_supply_temp_hot_duct_protection_and_backoff(self) -> None:
+        engine = SmartClimateEngine(ClimateConfig())
+        t0 = datetime(2026, 1, 15, 15, 30)
+
+        # 1. Indoor 26.0°C, supply air 25.0°C (cool & safe) -> Mild-warm comfort breeze runs
+        dec1 = engine.evaluate(
+            ClimateSnapshot(
+                now=t0,
+                zones=_zones(master=26.0, kids=25.8, living=25.8),
+                duct_temp_c=25.0,
+                co2_readings_ppm=[520.0],
+                pv_power_kw=1.0,
+            )
+        )
+        self.assertEqual(dec1.strategy, StrategyMode.COMFORT_FAN_BREEZE)
+        self.assertEqual(dec1.recommended_hvac_mode, "fan_only")
+        self.assertFalse(dec1.hot_duct_protection_active)
+
+        # 2. 3 minutes later, moving supply air rises to 27.0°C (> indoor 26.0 + 0.5)
+        #    -> Immediately aborts fan_only and engages 30-min hot-duct backoff!
+        dec2 = engine.evaluate(
+            ClimateSnapshot(
+                now=t0 + timedelta(minutes=3),
+                zones=_zones(master=26.0, kids=25.8, living=25.8),
+                duct_temp_c=27.0,
+                co2_readings_ppm=[520.0],
+                pv_power_kw=1.0,
+            )
+        )
+        self.assertTrue(dec2.hot_duct_protection_active)
+        self.assertEqual(dec2.strategy, StrategyMode.IDLE)
+        self.assertEqual(dec2.recommended_hvac_mode, "off")
+
+        # 3. 10 minutes later, even if duct reads 24.5°C, 30-min backoff still holds fan off
+        dec3 = engine.evaluate(
+            ClimateSnapshot(
+                now=t0 + timedelta(minutes=13),
+                zones=_zones(master=26.0, kids=25.8, living=25.8),
+                duct_temp_c=24.5,
+                co2_readings_ppm=[520.0],
+                pv_power_kw=1.0,
+            )
+        )
+        self.assertTrue(dec3.hot_duct_protection_active)
+        self.assertEqual(dec3.recommended_hvac_mode, "off")
+
+        # 4. 31 minutes after abort -> backoff expires and safe 24.5°C supply air resumes breeze
+        dec4 = engine.evaluate(
+            ClimateSnapshot(
+                now=t0 + timedelta(minutes=34),
+                zones=_zones(master=26.0, kids=25.8, living=25.8),
+                duct_temp_c=24.5,
+                co2_readings_ppm=[520.0],
+                pv_power_kw=1.0,
+            )
+        )
+        self.assertFalse(dec4.hot_duct_protection_active)
+        self.assertEqual(dec4.strategy, StrategyMode.COMFORT_FAN_BREEZE)
+        self.assertEqual(dec4.recommended_hvac_mode, "fan_only")
+
+    def test_adaptive_co2_tightening_and_hot_duct_suppression(self) -> None:
+        engine = SmartClimateEngine(ClimateConfig(target_co2_ppm=750.0, adaptive_co2_enabled=True))
+        # Warm room (26.2°C >= base 24 + 2) tightens CO2 target to 600 ppm -> 640 ppm triggers vent!
+        dec_warm = engine.evaluate(
+            ClimateSnapshot(
+                now=datetime(2026, 3, 10, 15, 30),
+                zones=_zones(master=26.2, kids=26.0, living=26.0),
+                duct_temp_c=25.0,
+                co2_readings_ppm=[640.0],
+                pv_power_kw=1.0,
+            )
+        )
+        self.assertEqual(dec_warm.strategy, StrategyMode.AIR_QUALITY_VENT)
+        self.assertEqual(dec_warm.recommended_hvac_mode, "fan_only")
+        self.assertAlmostEqual(dec_warm.diagnostics["effective_co2_target_ppm"], 600.0)
+
+        # Hot supply air (29.0°C >= 27.5°C limit) blocks 640 ppm adaptive CO2 vent
+        hot_engine = SmartClimateEngine(ClimateConfig(target_co2_ppm=750.0, adaptive_co2_enabled=True))
+        dec_hot = hot_engine.evaluate(
+            ClimateSnapshot(
+                now=datetime(2026, 3, 10, 15, 30),
+                zones=_zones(master=26.2, kids=26.0, living=26.0),
+                duct_temp_c=29.0,
+                co2_readings_ppm=[640.0],
+                pv_power_kw=1.0,
+            )
+        )
+        self.assertTrue(dec_hot.hot_duct_protection_active)
+        self.assertEqual(dec_hot.recommended_hvac_mode, "off")
+
+    def test_post_cooling_residual_cold_flush(self) -> None:
+        engine = SmartClimateEngine(ClimateConfig())
+        # 14:50 -> Free period pre-cool active
+        dec1 = engine.evaluate(
+            ClimateSnapshot(
+                now=datetime(2026, 1, 15, 14, 50),
+                zones=_zones(master=20.5, kids=20.5, living=23.0),
+                forecast_max_temp_c=33.0,
+                duct_temp_c=13.5,
+            )
+        )
+        self.assertEqual(dec1.strategy, StrategyMode.FREE_PERIOD_PRECOOL)
+
+        # 14:55 -> Free period ends, ducts still 14.5°C (< 20.5 - 2.0) -> harvests cold air on low fan!
+        dec2 = engine.evaluate(
+            ClimateSnapshot(
+                now=datetime(2026, 1, 15, 14, 55),
+                zones=_zones(master=20.5, kids=20.5, living=23.0),
+                forecast_max_temp_c=33.0,
+                duct_temp_c=14.5,
+                pv_power_kw=2.0,
+            )
+        )
+        self.assertEqual(dec2.strategy, StrategyMode.RESIDUAL_COLD_FLUSH)
+        self.assertEqual(dec2.recommended_hvac_mode, "fan_only")
+        self.assertEqual(dec2.recommended_fan_mode, "low")
+
+        # 15:02 -> Supply air warmed to 20.0°C (within 0.8°C of rooms) -> shuts completely off
+        dec3 = engine.evaluate(
+            ClimateSnapshot(
+                now=datetime(2026, 1, 15, 15, 2),
+                zones=_zones(master=20.5, kids=20.5, living=23.0),
+                forecast_max_temp_c=33.0,
+                duct_temp_c=20.0,
+                pv_power_kw=2.0,
+            )
+        )
+        self.assertEqual(dec3.strategy, StrategyMode.IDLE)
+        self.assertEqual(dec3.recommended_hvac_mode, "off")
+
     def test_cold_room_overnight_alert_latch_and_reset(self) -> None:
         engine = SmartClimateEngine(ClimateConfig(cold_alert_temp_c=22.0))
 

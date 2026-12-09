@@ -275,6 +275,22 @@ class TestSmartClimateCoordinator(unittest.TestCase):
         self.assertFalse(coord2.dry_run)
         self.assertAlmostEqual(coord2.get_live_value("base_ideal_temp", 24.0), 23.0)
 
+    def test_auto_reads_izone_supply_temperature_attribute(self) -> None:
+        dt_util.now = lambda: datetime(2026, 1, 15, 15, 30)
+        hass, entry = self._setup_hass()
+        hass.states.set(
+            "climate.izone_controller_402001812",
+            "off",
+            {"fan_mode": "low", "supply_temperature": 24.2},
+        )
+        hass.states.set("sensor.sigen_plant_pv_power", "1.0")
+        coordinator = SmartClimateCoordinator(hass, entry)
+
+        decision = _run_coro(coordinator._async_update_data())
+        self.assertAlmostEqual(decision.diagnostics["duct_temp_c"], 24.2)
+        self.assertEqual(decision.strategy, StrategyMode.COMFORT_FAN_BREEZE)
+        self.assertEqual(decision.recommended_hvac_mode, "fan_only")
+
 
 if __name__ == "__main__":
     unittest.main()

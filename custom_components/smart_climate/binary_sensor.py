@@ -60,6 +60,14 @@ BINARY_SENSORS: tuple[SmartClimateBinarySensorDescription, ...] = (
         enabled_fn=lambda c: c.has_usage_sensor,
     ),
     SmartClimateBinarySensorDescription(
+        key="hot_duct_protection_active",
+        name="Hot Duct Protection Active",
+        icon="mdi:thermometer-alert",
+        device_class=BinarySensorDeviceClass.HEAT,
+        value_fn=lambda d: d.hot_duct_protection_active,
+        enabled_fn=lambda c: c.has_duct_temp_source,
+    ),
+    SmartClimateBinarySensorDescription(
         key="cold_room_alert",
         name="Overnight Cold Room Alert",
         icon="mdi:snowflake-alert",

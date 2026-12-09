@@ -14,6 +14,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
 from .const import (
+    CONF_ADAPTIVE_CO2_ENABLED,
     CONF_AUTOMATION_ENABLED,
     CONF_BASE_IDEAL_TEMP,
     CONF_BATTERY_CAPACITY_KWH,
@@ -29,8 +30,10 @@ from .const import (
     CONF_DAMPER_MAX_ENTITIES,
     CONF_DAMPER_MIN_ENTITIES,
     CONF_DRY_RUN,
+    CONF_DUCT_TEMP_SENSOR,
     CONF_ECONOMIZER_DELTA_C,
     CONF_ECONOMIZER_TRIGGER_TEMP,
+    CONF_ENABLE_COMFORT_FAN,
     CONF_ENABLE_FREE_PERIOD,
     CONF_ENABLE_MORNING_WARMUP,
     CONF_ENABLE_OVERNIGHT_HEATING,
@@ -52,6 +55,7 @@ from .const import (
     CONF_LIVING_TEMP_SENSORS,
     CONF_LIVING_ZONES,
     CONF_MAIN_CLIMATE,
+    CONF_MAX_VENT_SUPPLY_TEMP,
     CONF_MIN_OFF_MINUTES,
     CONF_MIN_RUN_MINUTES,
     CONF_MIN_VENT_TEMP_DAY,
@@ -85,6 +89,7 @@ from .const import (
     CONF_VENT_MAX_FAN_MODE,
     CONF_WEATHER_ENTITY,
     CONF_ZONE_ACTIVE_HVAC_MODE,
+    DEFAULT_ADAPTIVE_CO2_ENABLED,
     DEFAULT_AUTOMATION_ENABLED,
     DEFAULT_BASE_IDEAL_TEMP,
     DEFAULT_BATTERY_RESERVE_SOC,
@@ -93,6 +98,7 @@ from .const import (
     DEFAULT_DRY_RUN,
     DEFAULT_ECONOMIZER_DELTA_C,
     DEFAULT_ECONOMIZER_TRIGGER_TEMP,
+    DEFAULT_ENABLE_COMFORT_FAN,
     DEFAULT_ENABLE_FREE_PERIOD,
     DEFAULT_ENABLE_MORNING_WARMUP,
     DEFAULT_ENABLE_OVERNIGHT_HEATING,
@@ -110,6 +116,7 @@ from .const import (
     DEFAULT_HVAC_POWER_KW_MULTI,
     DEFAULT_HVAC_POWER_KW_SINGLE,
     DEFAULT_HVAC_TOPOLOGY,
+    DEFAULT_MAX_VENT_SUPPLY_TEMP,
     DEFAULT_MIN_OFF_MINUTES,
     DEFAULT_MIN_RUN_MINUTES,
     DEFAULT_MIN_VENT_TEMP_DAY,
@@ -317,6 +324,13 @@ class SmartClimateCoordinator(DataUpdateCoordinator[ClimateDecision]):
         return bool(cfg.get(CONF_OUTDOOR_TEMP_SENSOR) or cfg.get(CONF_WEATHER_ENTITY))
 
     @property
+    def has_duct_temp_source(self) -> bool:
+        cfg = self._merged_config()
+        if cfg.get(CONF_DUCT_TEMP_SENSOR):
+            return True
+        return str(cfg.get(CONF_HVAC_TOPOLOGY, DEFAULT_HVAC_TOPOLOGY)) == HvacTopology.DUCTED_ZONES.value
+
+    @property
     def has_usage_sensor(self) -> bool:
         cfg = self._merged_config()
         return bool(cfg.get(CONF_GRID_IMPORT_SENSOR) or cfg.get(CONF_CONSUMED_POWER_SENSOR))
@@ -370,6 +384,10 @@ class SmartClimateCoordinator(DataUpdateCoordinator[ClimateDecision]):
             has_solar=bool(cfg.get(CONF_PV_POWER_SENSOR)),
             has_fresh_air_intake=bool(
                 cfg.get(CONF_HAS_FRESH_AIR_INTAKE, DEFAULT_HAS_FRESH_AIR_INTAKE)
+            ),
+            enable_comfort_fan=bool(cfg.get(CONF_ENABLE_COMFORT_FAN, DEFAULT_ENABLE_COMFORT_FAN)),
+            adaptive_co2_enabled=bool(
+                cfg.get(CONF_ADAPTIVE_CO2_ENABLED, DEFAULT_ADAPTIVE_CO2_ENABLED)
             ),
             enable_free_period=bool(cfg.get(CONF_ENABLE_FREE_PERIOD, DEFAULT_ENABLE_FREE_PERIOD)),
             enable_overnight_heating=bool(
@@ -453,6 +471,9 @@ class SmartClimateCoordinator(DataUpdateCoordinator[ClimateDecision]):
                 cfg.get(CONF_VENT_DAMPER_WARM_PCT, DEFAULT_VENT_DAMPER_WARM_PCT)
             ),
             vent_max_fan_mode=str(cfg.get(CONF_VENT_MAX_FAN_MODE, DEFAULT_VENT_MAX_FAN_MODE)),
+            max_vent_supply_temp_c=float(
+                cfg.get(CONF_MAX_VENT_SUPPLY_TEMP, DEFAULT_MAX_VENT_SUPPLY_TEMP)
+            ),
             economizer_trigger_temp_c=float(
                 cfg.get(CONF_ECONOMIZER_TRIGGER_TEMP, DEFAULT_ECONOMIZER_TRIGGER_TEMP)
             ),
@@ -591,6 +612,16 @@ class SmartClimateCoordinator(DataUpdateCoordinator[ClimateDecision]):
                 if raw_wtemp is not None:
                     outdoor_temp_c = _to_celsius(raw_wtemp, wunit)
 
+        # In-duct / supply air temperature: prefer dedicated sensor, else auto-read from
+        # main climate attributes (e.g. iZone exposes 'supply_temperature')
+        duct_temp_c = self._read_temp_c(cfg.get(CONF_DUCT_TEMP_SENSOR), ha_temp_unit)
+        if duct_temp_c is None and main_state is not None:
+            for attr_key in ("supply_temperature", "duct_temperature", "supply_air_temperature"):
+                raw_duct = _to_float(main_state.attributes.get(attr_key))
+                if raw_duct is not None:
+                    duct_temp_c = _to_celsius(raw_duct, main_temp_unit)
+                    break
+
         # Forecast max: prefer dedicated sensor, fall back to native weather.* daily forecast
         forecast_max_c = self._read_temp_c(cfg.get(CONF_FORECAST_MAX_SENSOR), ha_temp_unit)
         if forecast_max_c is None:
@@ -617,6 +648,7 @@ class SmartClimateCoordinator(DataUpdateCoordinator[ClimateDecision]):
                 clamp_negative=True,
             ),
             outdoor_temp_c=outdoor_temp_c,
+            duct_temp_c=duct_temp_c,
             forecast_max_temp_c=forecast_max_c,
             bedroom_temps_c=self._read_temp_list_c(
                 cfg.get(CONF_BEDROOM_TEMP_SENSORS, []), ha_temp_unit
@@ -742,6 +774,7 @@ class SmartClimateCoordinator(DataUpdateCoordinator[ClimateDecision]):
                 solar_surplus_active=decision.solar_surplus_active,
                 economizer_available=decision.economizer_available,
                 high_usage_guard_active=decision.high_usage_guard_active,
+                hot_duct_protection_active=decision.hot_duct_protection_active,
                 cold_room_alert=decision.cold_room_alert,
                 usable_battery_kwh=decision.usable_battery_kwh,
                 projected_end_of_peak_soc_pct=decision.projected_end_of_peak_soc_pct,
