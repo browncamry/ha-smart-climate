@@ -311,9 +311,11 @@ class TestSmartClimateEngine(unittest.TestCase):
         self.assertEqual(dec_fresh.recommended_hvac_mode, "fan_only")
         self.assertEqual(dec_fresh.damper_max_pct, 100)
 
-        # 2. Recirculating system (default) with uniform warm rooms & low CO2 -> stays IDLE
-        #    with economizer_available=True and 'open windows' tip (does not waste fan power)
-        recirc_engine = SmartClimateEngine(ClimateConfig(has_fresh_air_intake=False))
+        # 2. Recirculating system with comfort fan disabled, uniform warm rooms & low CO2 -> stays IDLE
+        #    with economizer_available=True and 'open windows' tip
+        recirc_engine = SmartClimateEngine(
+            ClimateConfig(has_fresh_air_intake=False, enable_comfort_fan=False)
+        )
         dec_recirc = recirc_engine.evaluate(
             ClimateSnapshot(
                 now=datetime(2026, 1, 15, 21, 30),
@@ -412,6 +414,36 @@ class TestSmartClimateEngine(unittest.TestCase):
         )
         self.assertEqual(dec3.strategy, StrategyMode.IDLE)
         self.assertEqual(dec3.recommended_hvac_mode, "off")
+
+    def test_comfort_fan_outdoor_fallback_respects_solar_roof_heat(self) -> None:
+        engine = SmartClimateEngine(ClimateConfig(enable_comfort_fan=True))
+
+        # No duct sensor, sunny afternoon (PV 3.5 kW) -> blocked because roof is baking
+        dec_sunny = engine.evaluate(
+            ClimateSnapshot(
+                now=datetime(2026, 1, 15, 15, 30),
+                zones=_zones(master=26.5, kids=26.2, living=26.2),
+                outdoor_temp_c=24.0,
+                pv_power_kw=3.5,
+                co2_readings_ppm=[500.0],
+            )
+        )
+        self.assertEqual(dec_sunny.strategy, StrategyMode.IDLE)
+        self.assertEqual(dec_sunny.recommended_hvac_mode, "off")
+
+        # No duct sensor, evening / low sun (PV 0.2 kW) & outdoor 22.8°C vs indoor 26.5°C -> comfort breeze!
+        dec_evening = engine.evaluate(
+            ClimateSnapshot(
+                now=datetime(2026, 1, 15, 21, 30),
+                zones=_zones(master=26.5, kids=26.2, living=26.2),
+                outdoor_temp_c=22.8,
+                pv_power_kw=0.2,
+                co2_readings_ppm=[500.0],
+            )
+        )
+        self.assertEqual(dec_evening.strategy, StrategyMode.COMFORT_FAN_BREEZE)
+        self.assertEqual(dec_evening.recommended_hvac_mode, "fan_only")
+        self.assertEqual(dec_evening.recommended_fan_mode, "auto")
         self.assertEqual(dec3.damper_min_pct, 0)
 
         # High humidity during non-peak -> dry mode
@@ -425,6 +457,7 @@ class TestSmartClimateEngine(unittest.TestCase):
         )
         self.assertEqual(dec4.strategy, StrategyMode.AIR_QUALITY_DRY)
         self.assertEqual(dec4.recommended_hvac_mode, "dry")
+        self.assertEqual(dec4.recommended_fan_mode, "low")
 
         # High humidity during peak with LOW battery -> falls back to fan_only
         engine_peak = SmartClimateEngine(ClimateConfig())
@@ -756,6 +789,36 @@ class TestSmartClimateEngine(unittest.TestCase):
         )
         self.assertEqual(dec3.strategy, StrategyMode.IDLE)
         self.assertEqual(dec3.recommended_hvac_mode, "off")
+
+    def test_comfort_fan_outdoor_fallback_respects_solar_roof_heat(self) -> None:
+        engine = SmartClimateEngine(ClimateConfig(enable_comfort_fan=True))
+
+        # No duct sensor, sunny afternoon (PV 3.5 kW) -> blocked because roof is baking
+        dec_sunny = engine.evaluate(
+            ClimateSnapshot(
+                now=datetime(2026, 1, 15, 15, 30),
+                zones=_zones(master=26.5, kids=26.2, living=26.2),
+                outdoor_temp_c=24.0,
+                pv_power_kw=3.5,
+                co2_readings_ppm=[500.0],
+            )
+        )
+        self.assertEqual(dec_sunny.strategy, StrategyMode.IDLE)
+        self.assertEqual(dec_sunny.recommended_hvac_mode, "off")
+
+        # No duct sensor, evening / low sun (PV 0.2 kW) & outdoor 22.8°C vs indoor 26.5°C -> comfort breeze!
+        dec_evening = engine.evaluate(
+            ClimateSnapshot(
+                now=datetime(2026, 1, 15, 21, 30),
+                zones=_zones(master=26.5, kids=26.2, living=26.2),
+                outdoor_temp_c=22.8,
+                pv_power_kw=0.2,
+                co2_readings_ppm=[500.0],
+            )
+        )
+        self.assertEqual(dec_evening.strategy, StrategyMode.COMFORT_FAN_BREEZE)
+        self.assertEqual(dec_evening.recommended_hvac_mode, "fan_only")
+        self.assertEqual(dec_evening.recommended_fan_mode, "auto")
 
     def test_cold_room_overnight_alert_latch_and_reset(self) -> None:
         engine = SmartClimateEngine(ClimateConfig(cold_alert_temp_c=22.0))

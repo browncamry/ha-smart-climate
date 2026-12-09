@@ -1056,13 +1056,13 @@ class SmartClimateEngine:
             return ClimateDecision(
                 strategy=StrategyMode.AIR_QUALITY_DRY,
                 recommended_hvac_mode="dry",
-                recommended_fan_mode=fan_mode,
+                recommended_fan_mode="low",
                 effective_target_temp_c=None,
-                zone_commands=_multi_split_cmds("dry"),
+                zone_commands=_multi_split_cmds("dry", fan="low"),
                 damper_max_pct=damper_max,
                 reason=(
-                    f"Dehumidification active: indoor humidity {max_hum:.0f}% > "
-                    f"{hum_target:.0f}% target"
+                    f"Dehumidification active (low fan for faster moisture removal): "
+                    f"indoor humidity {max_hum:.0f}% > {hum_target:.0f}% target"
                 ),
                 diagnostics=diag,
                 **base_flags,
@@ -1104,12 +1104,11 @@ class SmartClimateEngine:
                 **base_flags,
             )
 
-        # 6d. Mild-Warm Comfort Fan (requires verified cool/safe in-duct supply temp)
+        # 6d. Mild-Warm Comfort Fan (verified in-duct supply temp, or safe outdoor + low-PV fallback)
         if (
             cfg.enable_comfort_fan
             and not night_quiet
             and not hot_duct_blocked
-            and duct is not None
             and ref_temp is not None
         ):
             enter_temp = cfg.base_ideal_temp_c + 1.0
@@ -1119,10 +1118,22 @@ class SmartClimateEngine:
                 if st.comfort_fan_active
                 else (enter_temp <= ref_temp <= cfg.max_vent_supply_temp_c)
             )
-            supply_cool_enough = (
-                duct <= ref_temp + 0.5 if st.comfort_fan_active else duct <= ref_temp
-            )
-            if in_warm_band and supply_cool_enough:
+            supply_ok = False
+            air_desc = ""
+            if duct is not None:
+                supply_ok = duct <= ref_temp + 0.5 if st.comfort_fan_active else duct <= ref_temp
+                air_desc = f"safe supply air {duct:.1f}°C"
+            elif snapshot.outdoor_temp_c is not None:
+                low_sun = snapshot.pv_power_kw is None or snapshot.pv_power_kw < 1.5
+                if low_sun:
+                    if snapshot.pv_power_kw is not None:
+                        margin = 0.5 if st.comfort_fan_active else 1.5
+                    else:
+                        margin = 1.0 if st.comfort_fan_active else 2.0
+                    supply_ok = snapshot.outdoor_temp_c <= (ref_temp - margin)
+                    air_desc = f"cooler outdoor air {snapshot.outdoor_temp_c:.1f}°C (low sun)"
+
+            if in_warm_band and supply_ok:
                 st.comfort_fan_active = True
                 st.ventilation_active = True
                 st.dry_active = False
@@ -1139,8 +1150,7 @@ class SmartClimateEngine:
                     zone_commands=_multi_split_cmds("fan_only", fan=breeze_fan),
                     damper_max_pct=cfg.vent_damper_warm_pct,
                     reason=(
-                        f"Comfort breeze: indoor {ref_temp:.1f}°C with safe supply air "
-                        f"{duct:.1f}°C (no compressor)"
+                        f"Comfort breeze: indoor {ref_temp:.1f}°C with {air_desc} (no compressor)"
                     ),
                     diagnostics=diag,
                     **base_flags,
@@ -1348,6 +1358,19 @@ class SmartClimateEngine:
 
         duct = snapshot.duct_temp_c
         if duct is None:
+            if snapshot.outdoor_temp_c is not None:
+                if snapshot.outdoor_temp_c >= cfg.max_vent_supply_temp_c:
+                    return (
+                        True,
+                        f"outdoor air too hot ({snapshot.outdoor_temp_c:.1f}°C >= "
+                        f"{cfg.max_vent_supply_temp_c:.1f}°C limit)",
+                    )
+                if ref_temp is not None and snapshot.outdoor_temp_c > ref_temp + 1.5:
+                    return (
+                        True,
+                        f"outdoor air ({snapshot.outdoor_temp_c:.1f}°C) warmer than indoor "
+                        f"({ref_temp:.1f}°C)",
+                    )
             return False, None
 
         is_fan_moving = (
