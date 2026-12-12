@@ -288,10 +288,10 @@ class TestConfigAndOptionsFlow(unittest.TestCase):
         self.assertNotIn("solar_battery", menu_grid["menu_options"])
         self.assertEqual(
             menu_grid["menu_options"],
-            ["tariff_comfort", "ventilation", "heating_zones", "advanced"],
+            ["tariff_comfort", "ventilation", "heating_zones", "sensors", "advanced"],
         )
 
-        # 2. Solar + Battery home shows all 5 categories
+        # 2. Solar + Battery home shows all 6 categories
         entry = FakeConfigEntry(
             data={
                 CONF_MAIN_CLIMATE: "climate.izone",
@@ -312,7 +312,14 @@ class TestConfigAndOptionsFlow(unittest.TestCase):
         menu_full = _run_coro(opt_flow.async_step_init())
         self.assertEqual(
             menu_full["menu_options"],
-            ["tariff_comfort", "solar_battery", "ventilation", "heating_zones", "advanced"],
+            [
+                "tariff_comfort",
+                "solar_battery",
+                "ventilation",
+                "heating_zones",
+                "sensors",
+                "advanced",
+            ],
         )
 
         # Save Solar & Battery submenu with nested collapsed sections -> preserves prior options!
@@ -364,6 +371,26 @@ class TestConfigAndOptionsFlow(unittest.TestCase):
         self.assertEqual(vent_res["data"][CONF_VENT_DAMPER_MILD_PCT], 45)
         self.assertEqual(vent_res["data"][CONF_FREE_EARLY_MIN_SOC], 50.0)
         self.assertEqual(vent_res["data"][CONF_MIN_RUN_MINUTES], 45)
+
+        # Edit Sensors & Weather submenu: add CO2 sensor and clear battery SOC -> overrides entry.data!
+        entry.options = dict(vent_res["data"])
+        sens_res = _run_coro(
+            opt_flow.async_step_sensors(
+                {
+                    CONF_WEATHER_ENTITY: "weather.home",
+                    CONF_PV_POWER_SENSOR: "sensor.pv_new",
+                    # battery_soc_sensor intentionally omitted (cleared by user)
+                    "grid_meters": {},
+                    "room_sensors": {CONF_CO2_SENSORS: ["sensor.co2_bedroom"]},
+                }
+            )
+        )
+        self.assertEqual(sens_res["data"][CONF_PV_POWER_SENSOR], "sensor.pv_new")
+        self.assertIsNone(sens_res["data"][CONF_BATTERY_SOC_SENSOR])
+        self.assertEqual(sens_res["data"][CONF_CO2_SENSORS], ["sensor.co2_bedroom"])
+        # Still preserves prior options from other categories
+        self.assertEqual(sens_res["data"][CONF_FREE_EARLY_MIN_SOC], 50.0)
+        self.assertEqual(sens_res["data"][CONF_MIN_RUN_MINUTES], 45)
 
     def test_strings_and_translations_cover_all_steps_menus_sections_and_fields(self) -> None:
         strings = json.loads((_COMP_DIR / "strings.json").read_text(encoding="utf-8"))
@@ -422,6 +449,7 @@ class TestConfigAndOptionsFlow(unittest.TestCase):
             _run_coro(opt_flow.async_step_solar_battery()),
             _run_coro(opt_flow.async_step_ventilation()),
             _run_coro(opt_flow.async_step_heating_zones()),
+            _run_coro(opt_flow.async_step_sensors()),
             _run_coro(opt_flow.async_step_advanced()),
         ]
         # Also verify non-capacity battery branch & no-battery tariff branch

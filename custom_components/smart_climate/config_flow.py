@@ -624,6 +624,7 @@ class SmartClimateOptionsFlow(OptionsFlow):
             menu.append("solar_battery")
         menu.append("ventilation")
         menu.append("heating_zones")
+        menu.append("sensors")
         menu.append("advanced")
         return self.async_show_menu(step_id="init", menu_options=menu)
 
@@ -930,6 +931,99 @@ class SmartClimateOptionsFlow(OptionsFlow):
             ] = selector.BooleanSelector()
 
         return self.async_show_form(step_id="heating_zones", data_schema=vol.Schema(fields))
+
+    async def async_step_sensors(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Category 5: Edit weather, solar, battery, grid, and room/air-quality sensors."""
+        single_sensor_keys = (
+            CONF_WEATHER_ENTITY,
+            CONF_PV_POWER_SENSOR,
+            CONF_BATTERY_SOC_SENSOR,
+            CONF_GRID_IMPORT_SENSOR,
+            CONF_CONSUMED_POWER_SENSOR,
+            CONF_FORECAST_MAX_SENSOR,
+            CONF_OUTDOOR_TEMP_SENSOR,
+            CONF_DUCT_TEMP_SENSOR,
+        )
+        if user_input is not None:
+            flat = flatten_section_input(user_input)
+            updated = dict(self._entry.options)
+            for key in single_sensor_keys:
+                updated[key] = flat.get(key) or None
+            for key in (
+                CONF_BEDROOM_TEMP_SENSORS,
+                CONF_LIVING_TEMP_SENSORS,
+                CONF_CO2_SENSORS,
+                CONF_HUMIDITY_SENSORS,
+            ):
+                updated[key] = list(flat.get(key) or [])
+            if CONF_GRID_INVERT_SIGN in flat:
+                updated[CONF_GRID_INVERT_SIGN] = bool(flat[CONF_GRID_INVERT_SIGN])
+            return self.async_create_entry(title="", data=updated)
+
+        current = self._current()
+        schema = vol.Schema(
+            {
+                _opt_entity_key(current, CONF_WEATHER_ENTITY): _entity_selector("weather"),
+                _opt_entity_key(current, CONF_PV_POWER_SENSOR): _entity_selector(
+                    "sensor", device_class="power"
+                ),
+                _opt_entity_key(current, CONF_BATTERY_SOC_SENSOR): _entity_selector(
+                    "sensor", device_class="battery"
+                ),
+                vol.Required("grid_meters"): section(
+                    vol.Schema(
+                        {
+                            _opt_entity_key(current, CONF_GRID_IMPORT_SENSOR): _entity_selector(
+                                "sensor", device_class="power"
+                            ),
+                            vol.Optional(
+                                CONF_GRID_INVERT_SIGN,
+                                default=bool(
+                                    current.get(CONF_GRID_INVERT_SIGN, DEFAULT_GRID_INVERT_SIGN)
+                                ),
+                            ): selector.BooleanSelector(),
+                            _opt_entity_key(current, CONF_CONSUMED_POWER_SENSOR): _entity_selector(
+                                "sensor", device_class="power"
+                            ),
+                        }
+                    ),
+                    {"collapsed": True},
+                ),
+                vol.Required("room_sensors"): section(
+                    vol.Schema(
+                        {
+                            _opt_entity_key(current, CONF_FORECAST_MAX_SENSOR): _entity_selector(
+                                "sensor"
+                            ),
+                            _opt_entity_key(current, CONF_OUTDOOR_TEMP_SENSOR): _entity_selector(
+                                "sensor", device_class="temperature"
+                            ),
+                            _opt_entity_key(current, CONF_DUCT_TEMP_SENSOR): _entity_selector(
+                                "sensor", device_class="temperature"
+                            ),
+                            _opt_entity_key(
+                                current, CONF_BEDROOM_TEMP_SENSORS, multiple=True
+                            ): _entity_selector("sensor", multiple=True, device_class="temperature"),
+                            _opt_entity_key(
+                                current, CONF_LIVING_TEMP_SENSORS, multiple=True
+                            ): _entity_selector("sensor", multiple=True, device_class="temperature"),
+                            _opt_entity_key(
+                                current, CONF_CO2_SENSORS, multiple=True
+                            ): _entity_selector(
+                                "sensor", multiple=True, device_class="carbon_dioxide"
+                            ),
+                            _opt_entity_key(
+                                current, CONF_HUMIDITY_SENSORS, multiple=True
+                            ): _entity_selector("sensor", multiple=True, device_class="humidity"),
+                        }
+                    ),
+                    {"collapsed": True},
+                ),
+            }
+        )
+        return self.async_show_form(step_id="sensors", data_schema=schema)
 
     async def async_step_advanced(
         self, user_input: dict[str, Any] | None = None

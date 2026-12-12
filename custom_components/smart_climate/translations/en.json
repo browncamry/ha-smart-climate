@@ -106,12 +106,13 @@
     "step": {
       "init": {
         "title": "Smart Climate Optimizer Settings",
-        "description": "Choose a category to configure. To swap sensors or HVAC entities, use Reconfigure on the integration card.",
+        "description": "Choose a category to configure. To change HVAC units or dampers, use ⋮ → Reconfigure on the integration card.",
         "menu_options": {
           "tariff_comfort": "Tariff Windows (Peak & Free Energy)",
           "solar_battery": "Solar, Battery & Pre-Soak Strategy",
           "ventilation": "Ventilation, Air Quality & Duct Safety",
           "heating_zones": "Overnight Heating & Living Zone Rules",
+          "sensors": "Sensors & Weather Mapping",
           "advanced": "Cycle Protection & Grid Usage Limits (Advanced)"
         }
       },
@@ -191,6 +192,39 @@
           "enable_morning_warmup": "Enable 5 AM Living Room Warm-Up",
           "precool_living_in_free": "Include Living Zone in Free-Period Pre-Cool",
           "cool_living_in_peak": "Include Living Zone in Peak-Hour Cooling"
+        }
+      },
+      "sensors": {
+        "title": "Sensors & Weather Mapping",
+        "description": "Add, swap, or clear weather, solar, battery, grid, and room/air-quality sensors. Changes reload the integration automatically.",
+        "data": {
+          "weather_entity": "Weather Entity (auto-reads daily high & outdoor temp)",
+          "pv_power_sensor": "Solar PV Power Sensor (W or kW)",
+          "battery_soc_sensor": "Battery State of Charge Sensor (%)"
+        },
+        "sections": {
+          "grid_meters": {
+            "name": "Grid & Power Meters (Optional)",
+            "description": "Enables Peak High-Usage Shutoff (> 4 kW sustained) and prevents solar banking while importing from grid.",
+            "data": {
+              "grid_import_sensor": "Grid Import / Net Grid Power Sensor (W or kW)",
+              "grid_invert_sign": "Invert Grid Sign (enable if negative = importing)",
+              "consumed_power_sensor": "House Consumed Power Sensor (W or kW)"
+            }
+          },
+          "room_sensors": {
+            "name": "Outdoor, In-Duct & Indoor Air Quality Sensors (Optional)",
+            "description": "iZone supply_temperature is auto-detected from your main controller even if In-Duct Temp is left blank.",
+            "data": {
+              "forecast_max_sensor": "Dedicated Forecast Max Sensor (overrides Weather daily high)",
+              "outdoor_temp_sensor": "Outdoor / Alfresco Temperature Sensor",
+              "duct_temp_sensor": "In-Duct / Supply Air Temperature Sensor",
+              "bedroom_temp_sensors": "Additional Bedroom Temperature Sensors",
+              "living_temp_sensors": "Additional Living Room Temperature Sensors",
+              "co2_sensors": "CO2 Sensors (ppm)",
+              "humidity_sensors": "Humidity Sensors (%)"
+            }
+          }
         }
       },
       "advanced": {
