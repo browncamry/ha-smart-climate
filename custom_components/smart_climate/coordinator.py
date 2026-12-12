@@ -22,6 +22,11 @@ from .const import (
     CONF_BATTERY_SOC_SENSOR,
     CONF_BEDROOM_TEMP_SENSORS,
     CONF_BEDROOM_ZONES,
+    CONF_CHEAP_OVERNIGHT_COOL_TARGET,
+    CONF_CHEAP_OVERNIGHT_END,
+    CONF_CHEAP_OVERNIGHT_HEAT_TARGET,
+    CONF_CHEAP_OVERNIGHT_INCLUDE_LIVING,
+    CONF_CHEAP_OVERNIGHT_START,
     CONF_CO2_SENSORS,
     CONF_COLD_ALERT_TEMP,
     CONF_CONSUMED_POWER_SENSOR,
@@ -33,6 +38,7 @@ from .const import (
     CONF_DUCT_TEMP_SENSOR,
     CONF_ECONOMIZER_DELTA_C,
     CONF_ECONOMIZER_TRIGGER_TEMP,
+    CONF_ENABLE_CHEAP_OVERNIGHT,
     CONF_ENABLE_COMFORT_FAN,
     CONF_ENABLE_FREE_PERIOD,
     CONF_ENABLE_MORNING_WARMUP,
@@ -98,11 +104,17 @@ from .const import (
     DEFAULT_AUTOMATION_ENABLED,
     DEFAULT_BASE_IDEAL_TEMP,
     DEFAULT_BATTERY_RESERVE_SOC,
+    DEFAULT_CHEAP_OVERNIGHT_COOL_TARGET,
+    DEFAULT_CHEAP_OVERNIGHT_END,
+    DEFAULT_CHEAP_OVERNIGHT_HEAT_TARGET,
+    DEFAULT_CHEAP_OVERNIGHT_INCLUDE_LIVING,
+    DEFAULT_CHEAP_OVERNIGHT_START,
     DEFAULT_COLD_ALERT_TEMP,
     DEFAULT_COOL_LIVING_IN_PEAK,
     DEFAULT_DRY_RUN,
     DEFAULT_ECONOMIZER_DELTA_C,
     DEFAULT_ECONOMIZER_TRIGGER_TEMP,
+    DEFAULT_ENABLE_CHEAP_OVERNIGHT,
     DEFAULT_ENABLE_COMFORT_FAN,
     DEFAULT_ENABLE_FREE_PERIOD,
     DEFAULT_ENABLE_MORNING_WARMUP,
@@ -411,6 +423,14 @@ class SmartClimateCoordinator(DataUpdateCoordinator[ClimateDecision]):
                 cfg.get(CONF_ADAPTIVE_CO2_ENABLED, DEFAULT_ADAPTIVE_CO2_ENABLED)
             ),
             enable_free_period=bool(cfg.get(CONF_ENABLE_FREE_PERIOD, DEFAULT_ENABLE_FREE_PERIOD)),
+            enable_cheap_overnight=bool(
+                cfg.get(CONF_ENABLE_CHEAP_OVERNIGHT, DEFAULT_ENABLE_CHEAP_OVERNIGHT)
+            ),
+            cheap_overnight_include_living=bool(
+                cfg.get(
+                    CONF_CHEAP_OVERNIGHT_INCLUDE_LIVING, DEFAULT_CHEAP_OVERNIGHT_INCLUDE_LIVING
+                )
+            ),
             enable_solar_banking=bool(
                 cfg.get(CONF_ENABLE_SOLAR_BANKING, self.is_solar_only)
             ),
@@ -440,6 +460,12 @@ class SmartClimateCoordinator(DataUpdateCoordinator[ClimateDecision]):
             ),
             free_period_start=parse_hhmm(cfg.get(CONF_FREE_PERIOD_START, DEFAULT_FREE_PERIOD_START)),
             free_period_end=parse_hhmm(cfg.get(CONF_FREE_PERIOD_END, DEFAULT_FREE_PERIOD_END)),
+            cheap_overnight_start=parse_hhmm(
+                cfg.get(CONF_CHEAP_OVERNIGHT_START, DEFAULT_CHEAP_OVERNIGHT_START)
+            ),
+            cheap_overnight_end=parse_hhmm(
+                cfg.get(CONF_CHEAP_OVERNIGHT_END, DEFAULT_CHEAP_OVERNIGHT_END)
+            ),
             peak_start=parse_hhmm(cfg.get(CONF_PEAK_START, DEFAULT_PEAK_START)),
             peak_end=parse_hhmm(cfg.get(CONF_PEAK_END, DEFAULT_PEAK_END)),
             overnight_start=parse_hhmm(cfg.get(CONF_OVERNIGHT_START, DEFAULT_OVERNIGHT_START)),
@@ -459,6 +485,12 @@ class SmartClimateCoordinator(DataUpdateCoordinator[ClimateDecision]):
                 cfg.get(CONF_FREE_HEAT_FORECAST_THRESHOLD, DEFAULT_FREE_HEAT_FORECAST_THRESHOLD)
             ),
             free_heat_target_c=float(cfg.get(CONF_FREE_HEAT_TARGET, DEFAULT_FREE_HEAT_TARGET)),
+            cheap_overnight_cool_target_c=float(
+                cfg.get(CONF_CHEAP_OVERNIGHT_COOL_TARGET, DEFAULT_CHEAP_OVERNIGHT_COOL_TARGET)
+            ),
+            cheap_overnight_heat_target_c=float(
+                cfg.get(CONF_CHEAP_OVERNIGHT_HEAT_TARGET, DEFAULT_CHEAP_OVERNIGHT_HEAT_TARGET)
+            ),
             free_early_start_minutes=int(
                 cfg.get(CONF_FREE_EARLY_START_MINUTES, DEFAULT_FREE_EARLY_START_MINUTES)
             ),

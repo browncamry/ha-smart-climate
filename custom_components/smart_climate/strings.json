@@ -89,6 +89,7 @@
               "free_heat_target": "Pre-Heat Thermal Bank Target (°C)",
               "overnight_start": "Overnight Heating Start",
               "overnight_end": "Overnight Heating End",
+              "enable_cheap_overnight": "Overnight Sleep Comfort Priority (full cool/heat comfort 00:00–06:00)",
               "pv_surplus_kw": "Solar Surplus Threshold (kW)",
               "enable_solar_banking": "Enable Pre-Peak Solar Thermal Banking",
               "hvac_power_kw": "Estimated HVAC Compressor Power (kW)",
@@ -108,7 +109,7 @@
         "title": "Smart Climate Optimizer Settings",
         "description": "Choose a category to configure. To change HVAC units or dampers, use ⋮ → Reconfigure on the integration card.",
         "menu_options": {
-          "tariff_comfort": "Tariff Windows (Peak & Free Energy)",
+          "tariff_comfort": "Tariff Windows & Overnight Sleep Comfort",
           "solar_battery": "Solar, Battery & Pre-Soak Strategy",
           "ventilation": "Ventilation, Air Quality & Duct Safety",
           "heating_zones": "Overnight Heating & Living Zone Rules",
@@ -117,15 +118,29 @@
         }
       },
       "tariff_comfort": {
-        "title": "Tariff Windows (Peak & Free Energy)",
-        "description": "Configure your electricity peak hours and optional free-energy thermal banking window.",
+        "title": "Tariff Windows & Overnight Sleep Comfort",
+        "description": "Configure your electricity peak hours, optional daytime free-energy banking, and optional Overnight Sleep Comfort Priority.",
         "data": {
           "peak_start": "Peak Tariff Start",
           "peak_end": "Peak Tariff End",
           "enable_free_period": "Enable Free-Energy Window Thermal Banking",
           "free_period_start": "Free Energy Window Start",
           "free_period_end": "Free Energy Window End",
+          "enable_cheap_overnight": "Overnight Sleep Comfort Priority (prioritize sleep comfort without regard for energy usage)",
           "peak_allow_grid_cooling": "Allow Peak-Hour Cooling on Grid Power (no battery)"
+        },
+        "sections": {
+          "cheap_overnight_settings": {
+            "name": "Overnight Sleep Comfort Window & Targets (Optional)",
+            "description": "When enabled, maintains full cooling & heating sleep comfort during this window without regard for solar or battery SOC (great for sleep comfort or cheap overnight rates).",
+            "data": {
+              "cheap_overnight_start": "Overnight Sleep Comfort Start (e.g. 00:00)",
+              "cheap_overnight_end": "Overnight Sleep Comfort End (e.g. 06:00)",
+              "cheap_overnight_cool_target": "Overnight Sleep Cooling Target (°C)",
+              "cheap_overnight_heat_target": "Overnight Sleep Heating Target (°C)",
+              "cheap_overnight_include_living": "Include Living Zones in Overnight Sleep Comfort (off = bedrooms only)"
+            }
+          }
         }
       },
       "solar_battery": {

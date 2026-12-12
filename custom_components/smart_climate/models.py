@@ -9,10 +9,16 @@ from .const import (
     DEFAULT_ADAPTIVE_CO2_ENABLED,
     DEFAULT_BASE_IDEAL_TEMP,
     DEFAULT_BATTERY_RESERVE_SOC,
+    DEFAULT_CHEAP_OVERNIGHT_COOL_TARGET,
+    DEFAULT_CHEAP_OVERNIGHT_END,
+    DEFAULT_CHEAP_OVERNIGHT_HEAT_TARGET,
+    DEFAULT_CHEAP_OVERNIGHT_INCLUDE_LIVING,
+    DEFAULT_CHEAP_OVERNIGHT_START,
     DEFAULT_COLD_ALERT_TEMP,
     DEFAULT_COOL_LIVING_IN_PEAK,
     DEFAULT_ECONOMIZER_DELTA_C,
     DEFAULT_ECONOMIZER_TRIGGER_TEMP,
+    DEFAULT_ENABLE_CHEAP_OVERNIGHT,
     DEFAULT_ENABLE_COMFORT_FAN,
     DEFAULT_ENABLE_FREE_PERIOD,
     DEFAULT_ENABLE_MORNING_WARMUP,
@@ -158,6 +164,8 @@ class ClimateConfig:
     enable_comfort_fan: bool = DEFAULT_ENABLE_COMFORT_FAN
     adaptive_co2_enabled: bool = DEFAULT_ADAPTIVE_CO2_ENABLED
     enable_free_period: bool = DEFAULT_ENABLE_FREE_PERIOD
+    enable_cheap_overnight: bool = DEFAULT_ENABLE_CHEAP_OVERNIGHT
+    cheap_overnight_include_living: bool = DEFAULT_CHEAP_OVERNIGHT_INCLUDE_LIVING
     enable_solar_banking: bool = False  # Auto-enabled for solar-only homes in coordinator
     solar_banking_lead_minutes: int = DEFAULT_SOLAR_BANKING_LEAD_MINUTES
     enable_overnight_heating: bool = DEFAULT_ENABLE_OVERNIGHT_HEATING
@@ -171,6 +179,12 @@ class ClimateConfig:
     # Time windows
     free_period_start: time = field(default_factory=lambda: parse_hhmm(DEFAULT_FREE_PERIOD_START))
     free_period_end: time = field(default_factory=lambda: parse_hhmm(DEFAULT_FREE_PERIOD_END))
+    cheap_overnight_start: time = field(
+        default_factory=lambda: parse_hhmm(DEFAULT_CHEAP_OVERNIGHT_START)
+    )
+    cheap_overnight_end: time = field(
+        default_factory=lambda: parse_hhmm(DEFAULT_CHEAP_OVERNIGHT_END)
+    )
     peak_start: time = field(default_factory=lambda: parse_hhmm(DEFAULT_PEAK_START))
     peak_end: time = field(default_factory=lambda: parse_hhmm(DEFAULT_PEAK_END))
     overnight_start: time = field(default_factory=lambda: parse_hhmm(DEFAULT_OVERNIGHT_START))
@@ -186,6 +200,8 @@ class ClimateConfig:
     free_cool_target_c: float = DEFAULT_FREE_COOL_TARGET
     free_heat_forecast_threshold_c: float = DEFAULT_FREE_HEAT_FORECAST_THRESHOLD
     free_heat_target_c: float = DEFAULT_FREE_HEAT_TARGET
+    cheap_overnight_cool_target_c: float = DEFAULT_CHEAP_OVERNIGHT_COOL_TARGET
+    cheap_overnight_heat_target_c: float = DEFAULT_CHEAP_OVERNIGHT_HEAT_TARGET
     free_early_start_minutes: int = DEFAULT_FREE_EARLY_START_MINUTES
     free_early_min_soc_pct: float = DEFAULT_FREE_EARLY_MIN_SOC
     free_early_min_usable_kwh: float = DEFAULT_FREE_EARLY_MIN_USABLE_KWH

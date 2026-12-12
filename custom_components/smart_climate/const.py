@@ -6,7 +6,7 @@ from enum import StrEnum
 
 DOMAIN = "smart_climate"
 NAME = "Smart Climate Optimizer"
-VERSION = "0.7.0"
+VERSION = "0.8.0"
 
 PLATFORMS: list[str] = ["sensor", "binary_sensor", "switch", "number"]
 
@@ -53,6 +53,8 @@ CONF_HAS_FRESH_AIR_INTAKE = "has_fresh_air_intake"
 CONF_ENABLE_COMFORT_FAN = "enable_comfort_fan"
 CONF_ADAPTIVE_CO2_ENABLED = "adaptive_co2_enabled"
 CONF_ENABLE_FREE_PERIOD = "enable_free_period"
+CONF_ENABLE_CHEAP_OVERNIGHT = "enable_cheap_overnight"
+CONF_CHEAP_OVERNIGHT_INCLUDE_LIVING = "cheap_overnight_include_living"
 CONF_ENABLE_SOLAR_BANKING = "enable_solar_banking"
 CONF_SOLAR_BANKING_LEAD_MINUTES = "solar_banking_lead_minutes"
 CONF_ENABLE_OVERNIGHT_HEATING = "enable_overnight_heating"
@@ -66,6 +68,8 @@ CONF_COOL_LIVING_IN_PEAK = "cool_living_in_peak"
 # Config entry keys - Time Windows (HH:MM)
 CONF_FREE_PERIOD_START = "free_period_start"
 CONF_FREE_PERIOD_END = "free_period_end"
+CONF_CHEAP_OVERNIGHT_START = "cheap_overnight_start"
+CONF_CHEAP_OVERNIGHT_END = "cheap_overnight_end"
 CONF_PEAK_START = "peak_start"
 CONF_PEAK_END = "peak_end"
 CONF_OVERNIGHT_START = "overnight_start"
@@ -79,6 +83,8 @@ CONF_FREE_COOL_FORECAST_THRESHOLD = "free_cool_forecast_threshold"
 CONF_FREE_COOL_TARGET = "free_cool_target"
 CONF_FREE_HEAT_FORECAST_THRESHOLD = "free_heat_forecast_threshold"
 CONF_FREE_HEAT_TARGET = "free_heat_target"
+CONF_CHEAP_OVERNIGHT_COOL_TARGET = "cheap_overnight_cool_target"
+CONF_CHEAP_OVERNIGHT_HEAT_TARGET = "cheap_overnight_heat_target"
 CONF_FREE_EARLY_START_MINUTES = "free_early_start_minutes"
 CONF_FREE_EARLY_MIN_SOC = "free_early_min_soc"
 CONF_FREE_EARLY_MIN_USABLE_KWH = "free_early_min_usable_kwh"
@@ -125,6 +131,8 @@ DEFAULT_HAS_FRESH_AIR_INTAKE = False  # Most residential ducted/split HVACs are 
 DEFAULT_ENABLE_COMFORT_FAN = True
 DEFAULT_ADAPTIVE_CO2_ENABLED = True
 DEFAULT_ENABLE_FREE_PERIOD = True
+DEFAULT_ENABLE_CHEAP_OVERNIGHT = False
+DEFAULT_CHEAP_OVERNIGHT_INCLUDE_LIVING = False
 DEFAULT_SOLAR_BANKING_LEAD_MINUTES = 180  # 3 hours before peak_start
 DEFAULT_ENABLE_OVERNIGHT_HEATING = True
 DEFAULT_ENABLE_MORNING_WARMUP = True
@@ -137,6 +145,8 @@ DEFAULT_COOL_LIVING_IN_PEAK = False
 
 DEFAULT_FREE_PERIOD_START = "12:00"
 DEFAULT_FREE_PERIOD_END = "14:55"
+DEFAULT_CHEAP_OVERNIGHT_START = "00:00"
+DEFAULT_CHEAP_OVERNIGHT_END = "06:00"
 DEFAULT_PEAK_START = "16:30"
 DEFAULT_PEAK_END = "21:00"
 DEFAULT_OVERNIGHT_START = "22:00"
@@ -149,6 +159,8 @@ DEFAULT_FREE_COOL_FORECAST_THRESHOLD = 24.0
 DEFAULT_FREE_COOL_TARGET = 20.0
 DEFAULT_FREE_HEAT_FORECAST_THRESHOLD = 16.0
 DEFAULT_FREE_HEAT_TARGET = 23.0
+DEFAULT_CHEAP_OVERNIGHT_COOL_TARGET = 22.0
+DEFAULT_CHEAP_OVERNIGHT_HEAT_TARGET = 21.0
 DEFAULT_FREE_EARLY_START_MINUTES = 60
 DEFAULT_FREE_EARLY_MIN_SOC = 50.0
 DEFAULT_FREE_EARLY_MIN_USABLE_KWH = 0.0  # 0 = use free_early_min_soc (%)
@@ -197,6 +209,8 @@ class StrategyMode(StrEnum):
     HIGH_USAGE_SHUTOFF = "high_usage_shutoff"
     FREE_PERIOD_PRECOOL = "free_period_precool"
     FREE_PERIOD_PREHEAT = "free_period_preheat"
+    CHEAP_OVERNIGHT_COOL = "cheap_overnight_cool"
+    CHEAP_OVERNIGHT_HEAT = "cheap_overnight_heat"
     SOLAR_SURPLUS_COOL = "solar_surplus_cool"
     SOLAR_SURPLUS_HEAT = "solar_surplus_heat"
     SOLAR_THERMAL_BANK_COOL = "solar_thermal_bank_cool"
@@ -220,6 +234,7 @@ class EnergyTier(StrEnum):
     """Current electricity / energy abundance tier."""
 
     FREE_WINDOW = "free_window"
+    CHEAP_OVERNIGHT = "cheap_overnight"
     SOLAR_SURPLUS = "solar_surplus"
     PEAK_ABUNDANT_BATTERY = "peak_abundant_battery"
     PEAK_MODERATE_BATTERY = "peak_moderate_battery"

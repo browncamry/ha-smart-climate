@@ -25,6 +25,8 @@ TIMED_WINDOW_STRATEGIES: frozenset[StrategyMode] = frozenset(
     {
         StrategyMode.FREE_PERIOD_PRECOOL,
         StrategyMode.FREE_PERIOD_PREHEAT,
+        StrategyMode.CHEAP_OVERNIGHT_COOL,
+        StrategyMode.CHEAP_OVERNIGHT_HEAT,
         StrategyMode.SOLAR_THERMAL_BANK_COOL,
         StrategyMode.SOLAR_THERMAL_BANK_HEAT,
         StrategyMode.OVERNIGHT_HEAT,
@@ -90,6 +92,9 @@ class SmartClimateEngine:
         free_active = cfg.enable_free_period and in_time_window(
             now_t, cfg.free_period_start, cfg.free_period_end
         )
+        cheap_overnight_active = cfg.enable_cheap_overnight and in_time_window(
+            now_t, cfg.cheap_overnight_start, cfg.cheap_overnight_end
+        )
         peak_active = in_time_window(now_t, cfg.peak_start, cfg.peak_end)
         overnight_active = in_time_window(now_t, cfg.overnight_start, cfg.overnight_end)
         night_quiet = in_time_window(now_t, time(0, 0), time(6, 0))
@@ -106,6 +111,7 @@ class SmartClimateEngine:
         )
         energy_tier = self._classify_energy_tier(
             free_active=free_active,
+            cheap_overnight_active=cheap_overnight_active,
             solar_surplus=solar_surplus,
             peak_active=peak_active,
             overnight_active=overnight_active,
@@ -115,6 +121,7 @@ class SmartClimateEngine:
         )
         ideal_temp = self._calculate_ideal_temp(
             free_active=free_active or early_free_active,
+            cheap_overnight_active=cheap_overnight_active,
             solar_surplus=solar_surplus,
             peak_active=peak_active,
             forecast_max=snapshot.forecast_max_temp_c,
@@ -180,6 +187,7 @@ class SmartClimateEngine:
             "duct_temp_c": snapshot.duct_temp_c,
             "hot_duct_reason": hot_duct_reason,
             "early_free_active": early_free_active,
+            "cheap_overnight_active": cheap_overnight_active,
             "forecast_max_temp_c": snapshot.forecast_max_temp_c,
             "max_indoor_temp_c": max_indoor,
             "max_bedroom_temp_c": max_bedroom,
@@ -234,6 +242,20 @@ class SmartClimateEngine:
             )
             if free_decision is not None:
                 return self._finalize(free_decision, snapshot, bypass_cycle_guard=True)
+
+        # 5b. Priority 2b: Cheap Overnight / EV Night-Saver Comfort (maximum comfort, ignore PV/SOC)
+        if cheap_overnight_active:
+            cheap_decision = self._evaluate_cheap_overnight(
+                snapshot=snapshot,
+                max_indoor=max_indoor,
+                min_indoor=min_indoor,
+                max_bedroom=max_bedroom,
+                min_bedroom=min_bedroom,
+                base_flags=base_flags,
+                diag=diag,
+            )
+            if cheap_decision is not None:
+                return self._finalize(cheap_decision, snapshot)
 
         # 6. Priority 3: Pre-Peak Solar Thermal Banking, Solar Surplus, or Standard Off-Peak Comfort
         if not peak_active and not overnight_active:
@@ -437,6 +459,183 @@ class SmartClimateEngine:
                     f"{prefix}: forecast max {forecast:.1f}°C < "
                     f"{cfg.free_heat_forecast_threshold_c:.1f}°C; pre-heating house to "
                     f"{cfg.free_heat_target_c:.1f}°C"
+                ),
+                diagnostics=diag,
+                **base_flags,
+            )
+
+        return None
+
+    def _evaluate_cheap_overnight(
+        self,
+        snapshot: ClimateSnapshot,
+        max_indoor: float | None,
+        min_indoor: float | None,
+        max_bedroom: float | None,
+        min_bedroom: float | None,
+        base_flags: dict[str, object],
+        diag: dict[str, object],
+    ) -> ClimateDecision | None:
+        """Run full-comfort cooling or heating during cheap overnight / EV night-saver hours."""
+        cfg = self.config
+        st = self.state
+        cool_target = cfg.cheap_overnight_cool_target_c
+        heat_target = cfg.cheap_overnight_heat_target_c
+
+        if cool_target > heat_target:
+            hyst = min(cfg.temp_hysteresis_c, (cool_target - heat_target) / 2.0)
+            cool_enter, cool_exit = cool_target, cool_target - hyst
+            heat_enter, heat_exit = heat_target, heat_target + hyst
+        else:
+            cool_enter, cool_exit = cool_target + 0.5, cool_target
+            heat_enter, heat_exit = heat_target - 0.5, heat_target
+
+        was_cooling = st.last_strategy == StrategyMode.CHEAP_OVERNIGHT_COOL
+        was_heating = st.last_strategy == StrategyMode.CHEAP_OVERNIGHT_HEAT
+        cool_thresh = cool_exit if was_cooling else cool_enter
+        heat_thresh = heat_exit if was_heating else heat_enter
+        window_str = (
+            f"{cfg.cheap_overnight_start.strftime('%H:%M')}-"
+            f"{cfg.cheap_overnight_end.strftime('%H:%M')}"
+        )
+
+        # Single-zone or no explicit zone entities
+        if cfg.hvac_topology == HvacTopology.SINGLE_ZONE or not snapshot.zones:
+            if (
+                max_indoor is not None
+                and max_indoor > cool_thresh
+                and (not was_heating or max_indoor > cool_enter)
+            ):
+                return ClimateDecision(
+                    strategy=StrategyMode.CHEAP_OVERNIGHT_COOL,
+                    recommended_hvac_mode="cool",
+                    recommended_fan_mode="auto",
+                    effective_target_temp_c=cool_target,
+                    reason=(
+                        f"Overnight sleep comfort priority ({window_str}): cooling indoor "
+                        f"{max_indoor:.1f}°C -> {cool_target:.1f}°C"
+                    ),
+                    diagnostics=diag,
+                    **base_flags,
+                )
+            if min_indoor is not None and min_indoor < heat_thresh:
+                return ClimateDecision(
+                    strategy=StrategyMode.CHEAP_OVERNIGHT_HEAT,
+                    recommended_hvac_mode="heat",
+                    recommended_fan_mode="auto",
+                    effective_target_temp_c=heat_target,
+                    reason=(
+                        f"Overnight sleep comfort priority ({window_str}): heating indoor "
+                        f"{min_indoor:.1f}°C -> {heat_target:.1f}°C"
+                    ),
+                    diagnostics=diag,
+                    **base_flags,
+                )
+            return None
+
+        # Multi-zone ducted or multi-split
+        def _zone_temp(z: ZoneReading, for_cool: bool) -> float | None:
+            if z.current_temp_c is not None:
+                return z.current_temp_c
+            if z.role == "bedroom":
+                return max_bedroom if for_cool else min_bedroom
+            return max_indoor if for_cool else min_indoor
+
+        # If currently heating, finish warming cold zones before considering cooling
+        if was_heating:
+            active_heat: list[str] = []
+            heat_cmds: list[ZoneCommand] = []
+            for z in snapshot.zones:
+                eligible = z.role == "bedroom" or cfg.cheap_overnight_include_living
+                z_temp = _zone_temp(z, for_cool=False)
+                if eligible and z_temp is not None and z_temp < heat_thresh:
+                    active_heat.append(z.entity_id)
+                    heat_cmds.append(
+                        ZoneCommand(
+                            z.entity_id,
+                            self._resolve_zone_mode(z, "heat"),
+                            heat_target,
+                            fan_mode="auto" if cfg.hvac_topology == HvacTopology.MULTI_SPLIT else None,
+                        )
+                    )
+                else:
+                    heat_cmds.append(ZoneCommand(z.entity_id, "off", None))
+            if active_heat:
+                return ClimateDecision(
+                    strategy=StrategyMode.CHEAP_OVERNIGHT_HEAT,
+                    recommended_hvac_mode="heat",
+                    recommended_fan_mode="auto",
+                    effective_target_temp_c=heat_target,
+                    zone_commands=tuple(heat_cmds),
+                    reason=(
+                        f"Overnight sleep comfort priority ({window_str}): heating "
+                        f"{len(active_heat)} zone(s) to {heat_target:.1f}°C"
+                    ),
+                    diagnostics=diag,
+                    **base_flags,
+                )
+
+        # Cooling check across eligible zones
+        active_cool: list[str] = []
+        cool_cmds: list[ZoneCommand] = []
+        for z in snapshot.zones:
+            eligible = z.role == "bedroom" or cfg.cheap_overnight_include_living
+            z_temp = _zone_temp(z, for_cool=True)
+            if eligible and z_temp is not None and z_temp > cool_thresh:
+                active_cool.append(z.entity_id)
+                cool_cmds.append(
+                    ZoneCommand(
+                        z.entity_id,
+                        self._resolve_zone_mode(z, "cool"),
+                        cool_target,
+                        fan_mode="auto" if cfg.hvac_topology == HvacTopology.MULTI_SPLIT else None,
+                    )
+                )
+            else:
+                cool_cmds.append(ZoneCommand(z.entity_id, "off", None))
+        if active_cool:
+            return ClimateDecision(
+                strategy=StrategyMode.CHEAP_OVERNIGHT_COOL,
+                recommended_hvac_mode="cool",
+                recommended_fan_mode="auto",
+                effective_target_temp_c=cool_target,
+                zone_commands=tuple(cool_cmds),
+                reason=(
+                    f"Overnight sleep comfort priority ({window_str}): cooling "
+                    f"{len(active_cool)} zone(s) to {cool_target:.1f}°C"
+                ),
+                diagnostics=diag,
+                **base_flags,
+            )
+
+        # Heating check across eligible zones
+        active_heat = []
+        heat_cmds = []
+        for z in snapshot.zones:
+            eligible = z.role == "bedroom" or cfg.cheap_overnight_include_living
+            z_temp = _zone_temp(z, for_cool=False)
+            if eligible and z_temp is not None and z_temp < heat_thresh:
+                active_heat.append(z.entity_id)
+                heat_cmds.append(
+                    ZoneCommand(
+                        z.entity_id,
+                        self._resolve_zone_mode(z, "heat"),
+                        heat_target,
+                        fan_mode="auto" if cfg.hvac_topology == HvacTopology.MULTI_SPLIT else None,
+                    )
+                )
+            else:
+                heat_cmds.append(ZoneCommand(z.entity_id, "off", None))
+        if active_heat:
+            return ClimateDecision(
+                strategy=StrategyMode.CHEAP_OVERNIGHT_HEAT,
+                recommended_hvac_mode="heat",
+                recommended_fan_mode="auto",
+                effective_target_temp_c=heat_target,
+                zone_commands=tuple(heat_cmds),
+                reason=(
+                    f"Overnight sleep comfort priority ({window_str}): heating "
+                    f"{len(active_heat)} zone(s) to {heat_target:.1f}°C"
                 ),
                 diagnostics=diag,
                 **base_flags,
@@ -1726,6 +1925,7 @@ class SmartClimateEngine:
     def _classify_energy_tier(
         self,
         free_active: bool,
+        cheap_overnight_active: bool,
         solar_surplus: bool,
         peak_active: bool,
         overnight_active: bool,
@@ -1735,6 +1935,8 @@ class SmartClimateEngine:
     ) -> EnergyTier:
         if free_active:
             return EnergyTier.FREE_WINDOW
+        if cheap_overnight_active:
+            return EnergyTier.CHEAP_OVERNIGHT
         if solar_surplus:
             return EnergyTier.SOLAR_SURPLUS
         if peak_active:
@@ -1755,6 +1957,7 @@ class SmartClimateEngine:
     def _calculate_ideal_temp(
         self,
         free_active: bool,
+        cheap_overnight_active: bool,
         solar_surplus: bool,
         peak_active: bool,
         forecast_max: float | None,
@@ -1766,6 +1969,9 @@ class SmartClimateEngine:
             if forecast_max < cfg.free_heat_forecast_threshold_c:
                 return cfg.free_heat_target_c
             return cfg.base_ideal_temp_c
+
+        if cheap_overnight_active:
+            return cfg.cheap_overnight_cool_target_c
 
         # Users without solar keep base comfort temp off-peak, relaxing during peak hours
         if not cfg.has_solar:

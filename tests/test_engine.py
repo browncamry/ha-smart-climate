@@ -1203,6 +1203,84 @@ class TestSmartClimateEngine(unittest.TestCase):
         self.assertEqual(dec_late.strategy, StrategyMode.PEAK_BATTERY_COOL)
         self.assertEqual(dec_late.recommended_hvac_mode, "cool")
 
+    def test_cheap_overnight_full_comfort_cool_heat_and_clean_exit(self) -> None:
+        # 1. Disabled by default: warm summer night at 01:00 stays IDLE
+        default_engine = SmartClimateEngine(ClimateConfig())
+        dec_default = default_engine.evaluate(
+            ClimateSnapshot(
+                now=datetime(2026, 1, 15, 1, 0),
+                zones=_zones(master=25.5, kids=25.0, living=26.0),
+                pv_power_kw=0.0,
+                battery_soc_pct=15.0,
+            )
+        )
+        self.assertEqual(dec_default.strategy, StrategyMode.IDLE)
+
+        # 2. Enabled (00:00-06:00, cool 22°C, heat 21°C, bedrooms only): cools freely despite 10% SOC & 0 PV
+        cfg = ClimateConfig(
+            enable_cheap_overnight=True,
+            cheap_overnight_cool_target_c=22.0,
+            cheap_overnight_heat_target_c=21.0,
+            cheap_overnight_include_living=False,
+        )
+        engine = SmartClimateEngine(cfg)
+        dec_cool = engine.evaluate(
+            ClimateSnapshot(
+                now=datetime(2026, 1, 15, 1, 0),
+                zones=_zones(master=25.0, kids=24.5, living=26.5),
+                pv_power_kw=0.0,
+                battery_soc_pct=10.0,
+            )
+        )
+        self.assertEqual(dec_cool.energy_tier, EnergyTier.CHEAP_OVERNIGHT)
+        self.assertEqual(dec_cool.strategy, StrategyMode.CHEAP_OVERNIGHT_COOL)
+        self.assertEqual(dec_cool.recommended_hvac_mode, "cool")
+        self.assertEqual(dec_cool.effective_target_temp_c, 22.0)
+        cmd_map = {c.entity_id: c for c in dec_cool.zone_commands}
+        self.assertEqual(cmd_map["climate.master_leisur"].hvac_mode, "heat_cool")
+        self.assertEqual(cmd_map["climate.m_js_rooms"].hvac_mode, "heat_cool")
+        self.assertEqual(cmd_map["climate.living"].hvac_mode, "off")
+
+        # 3. Clean exit at 06:00 bypasses min-run hold so paid morning tariff isn't wasted
+        dec_exit = engine.evaluate(
+            ClimateSnapshot(
+                now=datetime(2026, 1, 15, 6, 0),
+                main_hvac_mode="cool",
+                zones=_zones(master=22.5, kids=22.5, living=24.0),
+                pv_power_kw=0.0,
+                battery_soc_pct=10.0,
+            )
+        )
+        self.assertEqual(dec_exit.strategy, StrategyMode.IDLE)
+        self.assertEqual(dec_exit.recommended_hvac_mode, "off")
+        self.assertFalse(dec_exit.cycle_guard_held)
+
+        # 4. Cold winter night with include_living=True heats whole house freely to 21°C
+        winter_engine = SmartClimateEngine(
+            ClimateConfig(
+                enable_cheap_overnight=True,
+                cheap_overnight_cool_target_c=22.0,
+                cheap_overnight_heat_target_c=21.0,
+                cheap_overnight_include_living=True,
+                enable_overnight_heating=False,
+            )
+        )
+        dec_heat = winter_engine.evaluate(
+            ClimateSnapshot(
+                now=datetime(2026, 7, 10, 2, 30),
+                zones=_zones(master=18.5, kids=19.0, living=17.5),
+                pv_power_kw=0.0,
+                battery_soc_pct=12.0,
+            )
+        )
+        self.assertEqual(dec_heat.energy_tier, EnergyTier.CHEAP_OVERNIGHT)
+        self.assertEqual(dec_heat.strategy, StrategyMode.CHEAP_OVERNIGHT_HEAT)
+        self.assertEqual(dec_heat.recommended_hvac_mode, "heat")
+        self.assertEqual(dec_heat.effective_target_temp_c, 21.0)
+        heat_map = {c.entity_id: c for c in dec_heat.zone_commands}
+        self.assertEqual(heat_map["climate.master_leisur"].hvac_mode, "heat_cool")
+        self.assertEqual(heat_map["climate.living"].hvac_mode, "heat_cool")
+
 
 if __name__ == "__main__":
     unittest.main()

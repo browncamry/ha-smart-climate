@@ -19,6 +19,11 @@ from .const import (
     CONF_BATTERY_SOC_SENSOR,
     CONF_BEDROOM_TEMP_SENSORS,
     CONF_BEDROOM_ZONES,
+    CONF_CHEAP_OVERNIGHT_COOL_TARGET,
+    CONF_CHEAP_OVERNIGHT_END,
+    CONF_CHEAP_OVERNIGHT_HEAT_TARGET,
+    CONF_CHEAP_OVERNIGHT_INCLUDE_LIVING,
+    CONF_CHEAP_OVERNIGHT_START,
     CONF_CO2_SENSORS,
     CONF_CONSUMED_POWER_SENSOR,
     CONF_COOL_LIVING_IN_PEAK,
@@ -28,6 +33,7 @@ from .const import (
     CONF_DRY_RUN,
     CONF_DUCT_TEMP_SENSOR,
     CONF_ECONOMIZER_DELTA_C,
+    CONF_ENABLE_CHEAP_OVERNIGHT,
     CONF_ENABLE_COMFORT_FAN,
     CONF_ENABLE_FREE_PERIOD,
     CONF_ENABLE_MORNING_WARMUP,
@@ -78,9 +84,15 @@ from .const import (
     DEFAULT_ADAPTIVE_CO2_ENABLED,
     DEFAULT_BASE_IDEAL_TEMP,
     DEFAULT_BATTERY_RESERVE_SOC,
+    DEFAULT_CHEAP_OVERNIGHT_COOL_TARGET,
+    DEFAULT_CHEAP_OVERNIGHT_END,
+    DEFAULT_CHEAP_OVERNIGHT_HEAT_TARGET,
+    DEFAULT_CHEAP_OVERNIGHT_INCLUDE_LIVING,
+    DEFAULT_CHEAP_OVERNIGHT_START,
     DEFAULT_COOL_LIVING_IN_PEAK,
     DEFAULT_DRY_RUN,
     DEFAULT_ECONOMIZER_DELTA_C,
+    DEFAULT_ENABLE_CHEAP_OVERNIGHT,
     DEFAULT_ENABLE_COMFORT_FAN,
     DEFAULT_ENABLE_FREE_PERIOD,
     DEFAULT_ENABLE_MORNING_WARMUP,
@@ -131,6 +143,7 @@ SECTION_KEYS: frozenset[str] = frozenset(
         "grid_meters",
         "room_sensors",
         "advanced_targets",
+        "cheap_overnight_settings",
         "battery_advanced",
         "solar_banking_advanced",
         "vent_advanced",
@@ -504,6 +517,12 @@ class SmartClimateConfigFlow(ConfigFlow, domain=DOMAIN):
                 CONF_OVERNIGHT_END,
                 default=_time_default(self._data, CONF_OVERNIGHT_END, DEFAULT_OVERNIGHT_END),
             ): _time_selector(),
+            vol.Required(
+                CONF_ENABLE_CHEAP_OVERNIGHT,
+                default=bool(
+                    self._data.get(CONF_ENABLE_CHEAP_OVERNIGHT, DEFAULT_ENABLE_CHEAP_OVERNIGHT)
+                ),
+            ): selector.BooleanSelector(),
         }
 
         if has_solar:
@@ -657,7 +676,59 @@ class SmartClimateOptionsFlow(OptionsFlow):
                 CONF_FREE_PERIOD_END,
                 default=_time_default(current, CONF_FREE_PERIOD_END, DEFAULT_FREE_PERIOD_END),
             ): _time_selector(),
+            vol.Required(
+                CONF_ENABLE_CHEAP_OVERNIGHT,
+                default=bool(
+                    current.get(CONF_ENABLE_CHEAP_OVERNIGHT, DEFAULT_ENABLE_CHEAP_OVERNIGHT)
+                ),
+            ): selector.BooleanSelector(),
         }
+        cheap_fields: dict[Any, Any] = {
+            vol.Required(
+                CONF_CHEAP_OVERNIGHT_START,
+                default=_time_default(
+                    current, CONF_CHEAP_OVERNIGHT_START, DEFAULT_CHEAP_OVERNIGHT_START
+                ),
+            ): _time_selector(),
+            vol.Required(
+                CONF_CHEAP_OVERNIGHT_END,
+                default=_time_default(
+                    current, CONF_CHEAP_OVERNIGHT_END, DEFAULT_CHEAP_OVERNIGHT_END
+                ),
+            ): _time_selector(),
+            vol.Required(
+                CONF_CHEAP_OVERNIGHT_COOL_TARGET,
+                default=float(
+                    current.get(
+                        CONF_CHEAP_OVERNIGHT_COOL_TARGET, DEFAULT_CHEAP_OVERNIGHT_COOL_TARGET
+                    )
+                ),
+            ): _number_selector(16.0, 26.0, 0.5),
+            vol.Required(
+                CONF_CHEAP_OVERNIGHT_HEAT_TARGET,
+                default=float(
+                    current.get(
+                        CONF_CHEAP_OVERNIGHT_HEAT_TARGET, DEFAULT_CHEAP_OVERNIGHT_HEAT_TARGET
+                    )
+                ),
+            ): _number_selector(17.0, 25.0, 0.5),
+        }
+        if current.get(CONF_LIVING_ZONES):
+            cheap_fields[
+                vol.Required(
+                    CONF_CHEAP_OVERNIGHT_INCLUDE_LIVING,
+                    default=bool(
+                        current.get(
+                            CONF_CHEAP_OVERNIGHT_INCLUDE_LIVING,
+                            DEFAULT_CHEAP_OVERNIGHT_INCLUDE_LIVING,
+                        )
+                    ),
+                )
+            ] = selector.BooleanSelector()
+        fields[vol.Required("cheap_overnight_settings")] = section(
+            vol.Schema(cheap_fields),
+            {"collapsed": True},
+        )
         if not current.get(CONF_BATTERY_SOC_SENSOR):
             fields[
                 vol.Required(
