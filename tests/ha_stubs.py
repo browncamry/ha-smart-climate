@@ -92,8 +92,8 @@ def install_ha_stubs(now_fn: Any | None = None) -> None:
         except ImportError:
             vol = types.ModuleType("voluptuous")
             vol.Schema = lambda x: x
-            vol.Required = lambda key, default=None: key
-            vol.Optional = lambda key, default=None: key
+            vol.Required = lambda key, default=None, **kwargs: key
+            vol.Optional = lambda key, default=None, **kwargs: key
             vol.All = lambda *args: args
             vol.Range = lambda **kwargs: kwargs
             sys.modules["voluptuous"] = vol
@@ -109,14 +109,123 @@ def install_ha_stubs(now_fn: Any | None = None) -> None:
     core.callback = lambda fn: fn
     sys.modules["homeassistant.core"] = core
 
+    data_entry_flow = types.ModuleType("homeassistant.data_entry_flow")
+    data_entry_flow.FlowResult = dict
+
+    class _FakeSection:
+        def __init__(self, schema: Any, options: dict[str, Any] | None = None) -> None:
+            self.schema = schema
+            self.options = options or {}
+
+    data_entry_flow.section = lambda schema, options=None: _FakeSection(schema, options)
+    sys.modules["homeassistant.data_entry_flow"] = data_entry_flow
+
     config_entries = types.ModuleType("homeassistant.config_entries")
     config_entries.ConfigEntry = FakeConfigEntry
-    config_entries.ConfigFlow = type("ConfigFlow", (), {})
-    config_entries.OptionsFlow = type("OptionsFlow", (), {})
+
+    class _FakeConfigFlow:
+        def __init_subclass__(cls, domain: str | None = None, **kwargs: Any) -> None:
+            super().__init_subclass__(**kwargs)
+            cls.domain = domain
+
+        def async_show_form(
+            self,
+            *,
+            step_id: str,
+            data_schema: Any = None,
+            errors: dict[str, str] | None = None,
+            description_placeholders: dict[str, str] | None = None,
+        ) -> dict[str, Any]:
+            return {
+                "type": "form",
+                "step_id": step_id,
+                "data_schema": data_schema,
+                "errors": errors or {},
+                "description_placeholders": description_placeholders,
+            }
+
+        def async_create_entry(
+            self, *, title: str, data: dict[str, Any], options: dict[str, Any] | None = None
+        ) -> dict[str, Any]:
+            res: dict[str, Any] = {"type": "create_entry", "title": title, "data": data}
+            if options is not None:
+                res["options"] = options
+            return res
+
+        def async_update_reload_and_abort(
+            self,
+            entry: FakeConfigEntry,
+            *,
+            data: dict[str, Any] | None = None,
+            options: dict[str, Any] | None = None,
+        ) -> dict[str, Any]:
+            if data is not None:
+                entry.data = dict(data)
+            if options is not None:
+                entry.options = dict(options)
+            return {"type": "abort", "reason": "reconfigure_successful", "entry": entry}
+
+        def _get_reconfigure_entry(self) -> FakeConfigEntry:
+            return getattr(self, "_test_reconfigure_entry")
+
+    class _FakeOptionsFlow:
+        def async_show_menu(
+            self, *, step_id: str, menu_options: list[str] | dict[str, str]
+        ) -> dict[str, Any]:
+            return {"type": "menu", "step_id": step_id, "menu_options": list(menu_options)}
+
+        def async_show_form(
+            self,
+            *,
+            step_id: str,
+            data_schema: Any = None,
+            errors: dict[str, str] | None = None,
+        ) -> dict[str, Any]:
+            return {
+                "type": "form",
+                "step_id": step_id,
+                "data_schema": data_schema,
+                "errors": errors or {},
+            }
+
+        def async_create_entry(self, *, title: str, data: dict[str, Any]) -> dict[str, Any]:
+            return {"type": "create_entry", "title": title, "data": data}
+
+    config_entries.ConfigFlow = _FakeConfigFlow
+    config_entries.OptionsFlow = _FakeOptionsFlow
     sys.modules["homeassistant.config_entries"] = config_entries
 
     helpers = types.ModuleType("homeassistant.helpers")
+    selector_mod = types.ModuleType("homeassistant.helpers.selector")
+
+    class _AnySelector:
+        def __init__(self, config: Any = None, **kwargs: Any) -> None:
+            self.config = config
+            self.kwargs = kwargs
+
+    class _NumberSelectorMode:
+        BOX = "box"
+        SLIDER = "slider"
+
+    class _SelectSelectorMode:
+        DROPDOWN = "dropdown"
+        LIST = "list"
+
+    selector_mod.EntitySelector = _AnySelector
+    selector_mod.EntitySelectorConfig = lambda **kwargs: kwargs
+    selector_mod.NumberSelector = _AnySelector
+    selector_mod.NumberSelectorConfig = lambda **kwargs: kwargs
+    selector_mod.NumberSelectorMode = _NumberSelectorMode
+    selector_mod.TimeSelector = _AnySelector
+    selector_mod.BooleanSelector = _AnySelector
+    selector_mod.SelectSelector = _AnySelector
+    selector_mod.SelectSelectorConfig = lambda **kwargs: kwargs
+    selector_mod.SelectSelectorMode = _SelectSelectorMode
+    selector_mod.SelectOptionDict = lambda **kwargs: kwargs
+
+    helpers.selector = selector_mod
     sys.modules["homeassistant.helpers"] = helpers
+    sys.modules["homeassistant.helpers.selector"] = selector_mod
 
     coord_mod = types.ModuleType("homeassistant.helpers.update_coordinator")
 

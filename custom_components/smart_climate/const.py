@@ -6,7 +6,7 @@ from enum import StrEnum
 
 DOMAIN = "smart_climate"
 NAME = "Smart Climate Optimizer"
-VERSION = "0.6.1"
+VERSION = "0.7.0"
 
 PLATFORMS: list[str] = ["sensor", "binary_sensor", "switch", "number"]
 

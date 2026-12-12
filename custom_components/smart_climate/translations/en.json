@@ -5,93 +5,97 @@
     },
     "step": {
       "user": {
-        "title": "HVAC Architecture & Features",
-        "description": "Choose your HVAC architecture and optional tariff/heating features. Starts safely in Dry-Run mode by default so you can verify decisions before enabling active control.",
+        "title": "Step 1 of 4: HVAC Type",
+        "description": "Select your HVAC architecture. Starts safely in Dry-Run mode so you can observe recommendations before enabling active control.",
         "data": {
           "hvac_topology": "HVAC System Type",
-          "has_fresh_air_intake": "Has Fresh-Air / Economizer Intake Damper (leave OFF for recirculating systems)",
-          "enable_comfort_fan": "Enable Mild-Warm Comfort Fan (requires safe in-duct supply temperature)",
-          "adaptive_co2_enabled": "Tighten CO2 Target When Rooms Are Warm (-100 to -150 ppm)",
-          "max_vent_supply_temp": "Maximum Safe Supply Air Temp for Comfort Fan (°C)",
-          "enable_free_period": "Enable Free-Energy Window Thermal Banking",
-          "enable_overnight_heating": "Enable Overnight Heating Schedule",
           "dry_run": "Start in Dry-Run Mode (Advise Only)"
         }
       },
       "hvac": {
-        "title": "HVAC Controller & Zone Entities",
-        "description": "Select the climate entities for your system. Dampers are optional and only used for ducted systems.",
+        "title": "Step 2 of 4: Climate Entities",
+        "description": "Select your HVAC controller and zone climate entities. Dampers are optional and tucked below.",
         "data": {
           "main_climate_entity": "Main HVAC Controller / Thermostat",
-          "bedroom_zone_entities": "Bedroom Zone / Split Climate Entities",
-          "living_zone_entities": "Living Area Zone / Split Climate Entities",
-          "damper_max_entities": "Damper Maximum Limit Entities (number.*)",
-          "damper_min_entities": "Damper Minimum Limit Entities (number.*)",
-          "damper_cover_entities": "Damper Position Entities (cover.*)"
+          "bedroom_zone_entities": "Bedroom Zone / Split Entities",
+          "living_zone_entities": "Living Area Zone / Split Entities"
+        },
+        "sections": {
+          "dampers": {
+            "name": "Damper Controls (Optional — Ducted Systems)",
+            "description": "Only needed if you want Smart Climate to manage duct damper limits. Leave blank for Actron Air or to let your HVAC manage dampers.",
+            "data": {
+              "damper_max_entities": "Damper Maximum Limit Entities (number.*)",
+              "damper_min_entities": "Damper Minimum Limit Entities (number.*)",
+              "damper_cover_entities": "Damper Position Entities (cover.* — AirTouch/MyAir only)"
+            }
+          }
         }
       },
-      "energy": {
-        "title": "Solar PV, Battery & Grid Sensors (Optional)",
-        "description": "Map any available inverter, battery, or grid meter sensors. Both Watts (W) and Kilowatts (kW) are automatically normalized. Leave blank if you don't have that hardware.",
+      "sensors": {
+        "title": "Step 3 of 4: Energy, Weather & Sensors",
+        "description": "All sensors are optional—pick only what you own. Both Watts (W) and Kilowatts (kW), and °C / °F, are auto-normalized.",
         "data": {
+          "weather_entity": "Weather Entity (auto-reads daily high & outdoor temp)",
           "pv_power_sensor": "Solar PV Power Sensor (W or kW)",
           "battery_soc_sensor": "Battery State of Charge Sensor (%)",
-          "battery_capacity_kwh": "Battery Usable/Rated Capacity (kWh, optional — enables projected-SOC budgeting)",
-          "grid_import_sensor": "Grid Import / Net Grid Power Sensor (W or kW)",
-          "grid_invert_sign": "Invert Grid Sensor Sign (enable if negative = importing)",
-          "consumed_power_sensor": "House Consumed Power Sensor (W or kW)"
-        }
-      },
-      "environment": {
-        "title": "Weather, Outdoor & Air Quality Sensors (Optional)",
-        "description": "Select a native Home Assistant Weather entity (or dedicated forecast max sensor) and any optional outdoor, room temperature, CO2, or humidity sensors. All fields here are optional.",
-        "data": {
-          "weather_entity": "Weather Entity (auto-reads daily forecast high & outdoor temp)",
-          "forecast_max_sensor": "Dedicated Forecast Max Temperature Sensor (optional override)",
-          "outdoor_temp_sensor": "Outdoor / Alfresco Temperature Sensor (for economizer free cooling)",
-          "duct_temp_sensor": "In-Duct / Supply Air Temperature Sensor (optional — auto-detected from iZone supply_temperature)",
-          "bedroom_temp_sensors": "Additional Bedroom Temperature Sensors",
-          "living_temp_sensors": "Additional Living Room Temperature Sensors",
-          "co2_sensors": "CO2 Sensors (ppm, optional)",
-          "humidity_sensors": "Humidity Sensors (%, optional)"
+          "battery_capacity_kwh": "Battery Capacity (kWh — enables projected-SOC budgeting)"
+        },
+        "sections": {
+          "grid_meters": {
+            "name": "Grid & Power Meters (Optional)",
+            "description": "Enables Peak High-Usage Shutoff (> 4 kW sustained) and prevents solar banking while importing from grid.",
+            "data": {
+              "grid_import_sensor": "Grid Import / Net Grid Power Sensor (W or kW)",
+              "grid_invert_sign": "Invert Grid Sign (enable if negative = importing)",
+              "consumed_power_sensor": "House Consumed Power Sensor (W or kW)"
+            }
+          },
+          "room_sensors": {
+            "name": "Outdoor, In-Duct & Indoor Air Quality Sensors (Optional)",
+            "description": "iZone supply_temperature is auto-detected from your main controller even if In-Duct Temp is left blank.",
+            "data": {
+              "forecast_max_sensor": "Dedicated Forecast Max Sensor (overrides Weather daily high)",
+              "outdoor_temp_sensor": "Outdoor / Alfresco Temperature Sensor",
+              "duct_temp_sensor": "In-Duct / Supply Air Temperature Sensor",
+              "bedroom_temp_sensors": "Additional Bedroom Temperature Sensors",
+              "living_temp_sensors": "Additional Living Room Temperature Sensors",
+              "co2_sensors": "CO2 Sensors (ppm)",
+              "humidity_sensors": "Humidity Sensors (%)"
+            }
+          }
         }
       },
       "schedule": {
-        "title": "Energy Windows & Optimization Targets",
-        "description": "Fine-tune windows and thresholds for the features and sensors you configured.",
+        "title": "Step 4 of 4: Comfort & Tariff Schedule",
+        "description": "Set your comfort target and peak hours. Smart defaults are pre-filled under Advanced—you can fine-tune everything anytime via Configure.",
         "data": {
-          "base_ideal_temp": "Base Ideal Cooling Temperature (°C)",
-          "peak_start": "Peak Tariff Hours Start",
-          "peak_end": "Peak Tariff Hours End",
-          "free_period_start": "Free Energy Period Start",
-          "free_period_end": "Free Energy Period End",
-          "free_cool_target": "Free-Period Pre-Cool Target (°C)",
-          "free_heat_target": "Free-Period Pre-Heat Target (°C)",
-          "free_early_start_minutes": "Early Free-Period Start Lead Time (min before free window, 0 = off)",
-          "free_early_min_soc": "Early Free-Period Minimum Battery SOC (%)",
-          "free_early_min_usable_kwh": "Early Free-Period Min Usable Energy (kWh, optional — 0 = use SOC % only)",
-          "overnight_start": "Overnight Heating Window Start",
-          "overnight_end": "Overnight Heating Window End",
-          "overnight_use_stepped_curve": "Use Stepped Overnight Comfort Curve (19°C -> 21°C)",
-          "overnight_flat_target": "Flat Overnight Heating Target (°C, if stepped curve off)",
-          "enable_morning_warmup": "Enable 5 AM Living Room Warm-Up",
-          "pv_surplus_kw": "Solar Surplus Threshold (kW)",
-          "enable_solar_banking": "Enable Pre-Peak Solar Thermal Banking (pre-cool/heat on excess PV before peak)",
-          "solar_banking_lead_minutes": "Pre-Peak Solar Banking Window Before Peak Start (min)",
-          "peak_soc_min": "Peak Minimum Battery SOC (%)",
-          "peak_soc_abundant": "Peak Abundant Battery SOC (%)",
-          "battery_reserve_soc": "Battery Backup Reserve Floor (%)",
-          "hvac_power_kw": "Estimated HVAC Compressor Power (kW)",
-          "projected_soc_min": "Minimum Projected End-of-Peak SOC (%)",
-          "projected_soc_abundant": "Abundant Projected End-of-Peak SOC (%)",
-          "peak_allow_grid_cooling": "Allow Peak-Hour Cooling on Grid Power (no battery)",
-          "target_co2_ppm": "Target CO2 Threshold (ppm)",
-          "economizer_delta_c": "Economizer Outdoor-Indoor Delta (°C)",
-          "vent_damper_mild_pct": "Ventilation Damper Opening % (Mild Rooms <= 23°C)",
-          "vent_damper_warm_pct": "Ventilation Damper Opening % (Warm Rooms > 23°C)",
-          "vent_max_fan_mode": "Maximum Ventilation Fan Speed",
-          "min_run_minutes": "Minimum HVAC On-Time Before Turning Off (min, coasts at current temp)",
-          "min_off_minutes": "Minimum HVAC Off Cooldown Before Restarting (min)"
+          "base_ideal_temp": "Base Comfort Cooling Temp (°C)",
+          "peak_start": "Peak Tariff Start",
+          "peak_end": "Peak Tariff End",
+          "enable_free_period": "Enable Free-Energy Window Thermal Banking (e.g. 12:00–14:55)",
+          "enable_overnight_heating": "Enable Overnight Heating Schedule (e.g. 22:00–05:55)"
+        },
+        "sections": {
+          "advanced_targets": {
+            "name": "Advanced Windows & Thresholds (Optional)",
+            "description": "Pre-filled with smart defaults—expand only if you want to customize during setup.",
+            "data": {
+              "free_period_start": "Free Energy Window Start",
+              "free_period_end": "Free Energy Window End",
+              "free_cool_target": "Pre-Cool Thermal Bank Target (°C)",
+              "free_heat_target": "Pre-Heat Thermal Bank Target (°C)",
+              "overnight_start": "Overnight Heating Start",
+              "overnight_end": "Overnight Heating End",
+              "pv_surplus_kw": "Solar Surplus Threshold (kW)",
+              "enable_solar_banking": "Enable Pre-Peak Solar Thermal Banking",
+              "hvac_power_kw": "Estimated HVAC Compressor Power (kW)",
+              "projected_soc_min": "Minimum Projected End-of-Peak SOC (%)",
+              "peak_soc_min": "Minimum Peak Battery SOC (%)",
+              "peak_allow_grid_cooling": "Allow Peak Cooling on Grid Power (no battery)",
+              "target_co2_ppm": "Target CO2 Threshold (ppm)"
+            }
+          }
         }
       }
     }
@@ -100,46 +104,100 @@
     "step": {
       "init": {
         "title": "Smart Climate Optimizer Settings",
-        "description": "Adjust energy windows, battery/grid policies, and optimization thresholds.",
+        "description": "Choose a category to configure. To swap sensors or HVAC entities, use Reconfigure on the integration card.",
+        "menu_options": {
+          "tariff_comfort": "Tariff Windows (Peak & Free Energy)",
+          "solar_battery": "Solar, Battery & Pre-Soak Strategy",
+          "ventilation": "Ventilation, Air Quality & Duct Safety",
+          "heating_zones": "Overnight Heating & Living Zone Rules",
+          "advanced": "Cycle Protection & Grid Usage Limits (Advanced)"
+        }
+      },
+      "tariff_comfort": {
+        "title": "Tariff Windows (Peak & Free Energy)",
+        "description": "Configure your electricity peak hours and optional free-energy thermal banking window.",
         "data": {
-          "has_fresh_air_intake": "Has Fresh-Air / Economizer Intake Damper (leave OFF for recirculating systems)",
-          "enable_comfort_fan": "Enable Mild-Warm Comfort Fan (requires safe in-duct supply temperature)",
-          "adaptive_co2_enabled": "Tighten CO2 Target When Rooms Are Warm (-100 to -150 ppm)",
-          "max_vent_supply_temp": "Maximum Safe Supply Air Temp for Comfort Fan (°C)",
+          "peak_start": "Peak Tariff Start",
+          "peak_end": "Peak Tariff End",
           "enable_free_period": "Enable Free-Energy Window Thermal Banking",
-          "free_period_start": "Free Energy Period Start",
-          "free_period_end": "Free Energy Period End",
-          "free_early_start_minutes": "Early Free-Period Start Lead Time (min before free window, 0 = off)",
-          "free_early_min_soc": "Early Free-Period Minimum Battery SOC (%)",
-          "free_early_min_usable_kwh": "Early Free-Period Min Usable Energy (kWh, optional — 0 = use SOC % only)",
-          "peak_start": "Peak Tariff Hours Start",
-          "peak_end": "Peak Tariff Hours End",
+          "free_period_start": "Free Energy Window Start",
+          "free_period_end": "Free Energy Window End",
+          "peak_allow_grid_cooling": "Allow Peak-Hour Cooling on Grid Power (no battery)"
+        }
+      },
+      "solar_battery": {
+        "title": "Solar, Battery & Pre-Soak Strategy",
+        "description": "Configure solar surplus, pre-peak solar banking, battery sizing, and early pre-soak before your free window.",
+        "data": {
+          "pv_surplus_kw": "Solar Surplus Threshold (kW)",
+          "enable_solar_banking": "Enable Pre-Peak Solar Thermal Banking (excess PV before peak)",
+          "battery_capacity_kwh": "Battery Capacity (kWh, 0 = static SOC % mode)",
+          "free_early_start_minutes": "Early Pre-Soak Lead Time Before Free Window (min, 0 = off)",
+          "free_early_min_soc": "Early Pre-Soak Minimum Battery SOC (%)"
+        },
+        "sections": {
+          "solar_banking_advanced": {
+            "name": "Solar Thermal Banking Timing (Advanced)",
+            "data": {
+              "solar_banking_lead_minutes": "Pre-Peak Solar Banking Window Before Peak Start (min)"
+            }
+          },
+          "battery_advanced": {
+            "name": "Battery Budgeting & Reserve Tuning (Advanced)",
+            "data": {
+              "free_early_min_usable_kwh": "Early Pre-Soak Min Usable Energy (kWh, 0 = use SOC % only)",
+              "battery_reserve_soc": "Battery Backup Reserve Floor (%)",
+              "hvac_power_kw": "Estimated HVAC Compressor Power (kW)",
+              "projected_soc_min": "Minimum Projected End-of-Peak SOC (%)",
+              "projected_soc_abundant": "Abundant Projected End-of-Peak SOC (%)",
+              "peak_soc_min": "Minimum Peak Battery SOC (%)",
+              "peak_soc_abundant": "Abundant Peak Battery SOC (%)"
+            }
+          }
+        }
+      },
+      "ventilation": {
+        "title": "Ventilation, Air Quality & Duct Safety",
+        "description": "Control compressor-free comfort breeze, adaptive CO2, recirculating vs fresh-air mode, and fan/damper caps.",
+        "data": {
+          "has_fresh_air_intake": "Has Fresh-Air / Economizer Intake Damper (leave OFF if recirculating)",
+          "enable_comfort_fan": "Enable Mild-Warm Comfort Fan (supply-temp / low-sun guarded)",
+          "adaptive_co2_enabled": "Tighten CO2 Target When Warm (-100 to -150 ppm)",
+          "vent_max_fan_mode": "Maximum Ventilation Fan Speed"
+        },
+        "sections": {
+          "vent_advanced": {
+            "name": "Duct Safety & Damper Limits (Advanced)",
+            "data": {
+              "max_vent_supply_temp": "Maximum Safe Supply Air Temp for Comfort Fan (°C)",
+              "economizer_delta_c": "Economizer Outdoor-Indoor Delta (°C)",
+              "vent_damper_mild_pct": "Ventilation Damper Opening % (Mild Rooms <= 23°C)",
+              "vent_damper_warm_pct": "Ventilation Damper Opening % (Warm Rooms > 23°C)"
+            }
+          }
+        }
+      },
+      "heating_zones": {
+        "title": "Overnight Heating & Living Zone Rules",
+        "description": "Configure overnight bedroom heating, 5 AM living warm-up, and whether living zones join free/peak cooling.",
+        "data": {
           "enable_overnight_heating": "Enable Overnight Heating Schedule",
-          "overnight_start": "Overnight Heating Window Start",
-          "overnight_end": "Overnight Heating Window End",
+          "overnight_start": "Overnight Heating Start",
+          "overnight_end": "Overnight Heating End",
           "overnight_use_stepped_curve": "Use Stepped Overnight Comfort Curve (19°C -> 21°C)",
-          "overnight_flat_target": "Flat Overnight Heating Target (°C)",
+          "overnight_flat_target": "Flat Overnight Heating Target (°C, if stepped curve off)",
           "enable_morning_warmup": "Enable 5 AM Living Room Warm-Up",
           "precool_living_in_free": "Include Living Zone in Free-Period Pre-Cool",
-          "cool_living_in_peak": "Include Living Zone in Peak-Hour Cooling",
-          "high_usage_limit_kw": "Peak High Usage Shutoff Limit (kW)",
-          "pv_surplus_kw": "Solar Surplus Threshold (kW)",
-          "enable_solar_banking": "Enable Pre-Peak Solar Thermal Banking (pre-cool/heat on excess PV before peak)",
-          "solar_banking_lead_minutes": "Pre-Peak Solar Banking Window Before Peak Start (min)",
-          "battery_capacity_kwh": "Battery Capacity (kWh, 0 = static SOC % mode)",
-          "battery_reserve_soc": "Battery Backup Reserve Floor (%)",
-          "hvac_power_kw": "Estimated HVAC Compressor Power (kW)",
-          "projected_soc_min": "Minimum Projected End-of-Peak SOC (%)",
-          "projected_soc_abundant": "Abundant Projected End-of-Peak SOC (%)",
-          "peak_soc_min": "Peak Minimum Battery SOC (%)",
-          "peak_soc_abundant": "Peak Abundant Battery SOC (%)",
-          "peak_allow_grid_cooling": "Allow Peak-Hour Cooling on Grid Power (no battery)",
-          "economizer_delta_c": "Economizer Outdoor-Indoor Delta (°C)",
-          "vent_damper_mild_pct": "Ventilation Damper Opening % (Mild Rooms <= 23°C)",
-          "vent_damper_warm_pct": "Ventilation Damper Opening % (Warm Rooms > 23°C)",
-          "vent_max_fan_mode": "Maximum Ventilation Fan Speed",
-          "min_run_minutes": "Minimum HVAC On-Time Before Turning Off (min, coasts at current temp)",
-          "min_off_minutes": "Minimum HVAC Off Cooldown Before Restarting (min)"
+          "cool_living_in_peak": "Include Living Zone in Peak-Hour Cooling"
+        }
+      },
+      "advanced": {
+        "title": "Cycle Protection & Grid Usage Limits",
+        "description": "Fine-tune inverter minimum run-time coasting, off cooldown, and peak grid-import protection.",
+        "data": {
+          "min_run_minutes": "Minimum HVAC On-Time (min — coasts at current temp if demand ends early)",
+          "min_off_minutes": "Minimum HVAC Off Cooldown Before Restarting (min)",
+          "high_usage_limit_kw": "Peak High Usage Shutoff Limit (kW sustained for 30 min)"
         }
       }
     }
