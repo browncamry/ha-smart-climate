@@ -179,6 +179,8 @@ class TestSmartClimateCoordinator(unittest.TestCase):
         # Conditional capability flags reflect configured hardware cleanly
         self.assertTrue(coordinator.has_solar)
         self.assertFalse(coordinator.has_battery)
+        self.assertTrue(coordinator.is_solar_only)
+        self.assertTrue(coordinator.enable_solar_banking)
         self.assertFalse(coordinator.has_co2)
         self.assertTrue(coordinator.has_outdoor_source)
 

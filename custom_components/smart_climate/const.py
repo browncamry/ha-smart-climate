@@ -6,7 +6,7 @@ from enum import StrEnum
 
 DOMAIN = "smart_climate"
 NAME = "Smart Climate Optimizer"
-VERSION = "0.5.2"
+VERSION = "0.6.0"
 
 PLATFORMS: list[str] = ["sensor", "binary_sensor", "switch", "number"]
 
@@ -53,6 +53,8 @@ CONF_HAS_FRESH_AIR_INTAKE = "has_fresh_air_intake"
 CONF_ENABLE_COMFORT_FAN = "enable_comfort_fan"
 CONF_ADAPTIVE_CO2_ENABLED = "adaptive_co2_enabled"
 CONF_ENABLE_FREE_PERIOD = "enable_free_period"
+CONF_ENABLE_SOLAR_BANKING = "enable_solar_banking"
+CONF_SOLAR_BANKING_LEAD_MINUTES = "solar_banking_lead_minutes"
 CONF_ENABLE_OVERNIGHT_HEATING = "enable_overnight_heating"
 CONF_ENABLE_MORNING_WARMUP = "enable_morning_warmup"
 CONF_OVERNIGHT_USE_STEPPED_CURVE = "overnight_use_stepped_curve"
@@ -122,6 +124,7 @@ DEFAULT_HAS_FRESH_AIR_INTAKE = False  # Most residential ducted/split HVACs are 
 DEFAULT_ENABLE_COMFORT_FAN = True
 DEFAULT_ADAPTIVE_CO2_ENABLED = True
 DEFAULT_ENABLE_FREE_PERIOD = True
+DEFAULT_SOLAR_BANKING_LEAD_MINUTES = 180  # 3 hours before peak_start
 DEFAULT_ENABLE_OVERNIGHT_HEATING = True
 DEFAULT_ENABLE_MORNING_WARMUP = True
 DEFAULT_OVERNIGHT_USE_STEPPED_CURVE = True
@@ -194,6 +197,8 @@ class StrategyMode(StrEnum):
     FREE_PERIOD_PREHEAT = "free_period_preheat"
     SOLAR_SURPLUS_COOL = "solar_surplus_cool"
     SOLAR_SURPLUS_HEAT = "solar_surplus_heat"
+    SOLAR_THERMAL_BANK_COOL = "solar_thermal_bank_cool"
+    SOLAR_THERMAL_BANK_HEAT = "solar_thermal_bank_heat"
     STANDARD_COMFORT_COOL = "standard_comfort_cool"
     STANDARD_COMFORT_HEAT = "standard_comfort_heat"
     PEAK_BATTERY_COOL = "peak_battery_cool"

@@ -55,6 +55,7 @@ from .const import (
     DEFAULT_PROJECTED_SOC_MIN,
     DEFAULT_PV_SURPLUS_EXIT_KW,
     DEFAULT_PV_SURPLUS_KW,
+    DEFAULT_SOLAR_BANKING_LEAD_MINUTES,
     DEFAULT_TARGET_CO2_PPM,
     DEFAULT_TARGET_HUMIDITY_HOT,
     DEFAULT_TARGET_HUMIDITY_MILD,
@@ -156,6 +157,8 @@ class ClimateConfig:
     enable_comfort_fan: bool = DEFAULT_ENABLE_COMFORT_FAN
     adaptive_co2_enabled: bool = DEFAULT_ADAPTIVE_CO2_ENABLED
     enable_free_period: bool = DEFAULT_ENABLE_FREE_PERIOD
+    enable_solar_banking: bool = False  # Auto-enabled for solar-only homes in coordinator
+    solar_banking_lead_minutes: int = DEFAULT_SOLAR_BANKING_LEAD_MINUTES
     enable_overnight_heating: bool = DEFAULT_ENABLE_OVERNIGHT_HEATING
     enable_morning_warmup: bool = DEFAULT_ENABLE_MORNING_WARMUP
     overnight_use_stepped_curve: bool = DEFAULT_OVERNIGHT_USE_STEPPED_CURVE

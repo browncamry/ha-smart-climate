@@ -25,6 +25,8 @@ TIMED_WINDOW_STRATEGIES: frozenset[StrategyMode] = frozenset(
     {
         StrategyMode.FREE_PERIOD_PRECOOL,
         StrategyMode.FREE_PERIOD_PREHEAT,
+        StrategyMode.SOLAR_THERMAL_BANK_COOL,
+        StrategyMode.SOLAR_THERMAL_BANK_HEAT,
         StrategyMode.OVERNIGHT_HEAT,
         StrategyMode.MORNING_WARMUP,
     }
@@ -233,9 +235,17 @@ class SmartClimateEngine:
             if free_decision is not None:
                 return self._finalize(free_decision, snapshot, bypass_cycle_guard=True)
 
-        # 6. Priority 3: Solar Surplus Cooling/Heating OR Standard Off-Peak Comfort (no-solar homes)
+        # 6. Priority 3: Pre-Peak Solar Thermal Banking, Solar Surplus, or Standard Off-Peak Comfort
         if not peak_active and not overnight_active:
             if solar_surplus:
+                bank_decision = self._evaluate_pre_peak_solar_banking(
+                    snapshot=snapshot,
+                    base_flags=base_flags,
+                    diag=diag,
+                )
+                if bank_decision is not None:
+                    return self._finalize(bank_decision, snapshot, bypass_cycle_guard=True)
+
                 solar_decision = self._evaluate_solar_surplus(
                     snapshot=snapshot,
                     ideal_temp=ideal_temp,
@@ -427,6 +437,92 @@ class SmartClimateEngine:
                     f"{prefix}: forecast max {forecast:.1f}°C < "
                     f"{cfg.free_heat_forecast_threshold_c:.1f}°C; pre-heating house to "
                     f"{cfg.free_heat_target_c:.1f}°C"
+                ),
+                diagnostics=diag,
+                **base_flags,
+            )
+
+        return None
+
+    def _evaluate_pre_peak_solar_banking(
+        self,
+        snapshot: ClimateSnapshot,
+        base_flags: dict[str, object],
+        diag: dict[str, object],
+    ) -> ClimateDecision | None:
+        """Use excess rooftop PV before peak hours to bank cooling/heating (house as thermal battery)."""
+        cfg = self.config
+        if not cfg.enable_solar_banking or cfg.solar_banking_lead_minutes <= 0:
+            return None
+
+        # Never pull paid grid power when banking on solar
+        if snapshot.grid_import_kw is not None and snapshot.grid_import_kw > 0.5:
+            return None
+
+        # If a solar+battery home opts in, fill the home battery first (>= 90% SOC)
+        if (
+            cfg.has_battery
+            and snapshot.battery_soc_pct is not None
+            and snapshot.battery_soc_pct < 90.0
+        ):
+            return None
+
+        bank_start = _subtract_minutes(cfg.peak_start, cfg.solar_banking_lead_minutes)
+        if not in_time_window(snapshot.now.time(), bank_start, cfg.peak_start):
+            return None
+
+        forecast = snapshot.forecast_max_temp_c
+        if forecast is None:
+            return None
+
+        peak_str = cfg.peak_start.strftime("%H:%M")
+        pv_str = f"{snapshot.pv_power_kw:.1f} kW PV" if snapshot.pv_power_kw is not None else "solar surplus"
+
+        if forecast > cfg.free_cool_forecast_threshold_c:
+            zone_cmds = [
+                ZoneCommand(
+                    z.entity_id,
+                    self._resolve_zone_mode(z, "cool"),
+                    cfg.free_cool_target_c,
+                    fan_mode="auto" if cfg.hvac_topology == HvacTopology.MULTI_SPLIT else None,
+                )
+                for z in snapshot.zones
+            ]
+            return ClimateDecision(
+                strategy=StrategyMode.SOLAR_THERMAL_BANK_COOL,
+                recommended_hvac_mode="cool",
+                recommended_fan_mode="auto",
+                effective_target_temp_c=cfg.free_cool_target_c,
+                zone_commands=tuple(zone_cmds),
+                reason=(
+                    f"Pre-peak solar thermal banking ({pv_str} before {peak_str} peak): "
+                    f"forecast {forecast:.1f}°C > {cfg.free_cool_forecast_threshold_c:.1f}°C; "
+                    f"pre-cooling house to {cfg.free_cool_target_c:.1f}°C"
+                ),
+                diagnostics=diag,
+                **base_flags,
+            )
+
+        if forecast < cfg.free_heat_forecast_threshold_c:
+            zone_cmds = [
+                ZoneCommand(
+                    z.entity_id,
+                    self._resolve_zone_mode(z, "heat"),
+                    cfg.free_heat_target_c,
+                    fan_mode="auto" if cfg.hvac_topology == HvacTopology.MULTI_SPLIT else None,
+                )
+                for z in snapshot.zones
+            ]
+            return ClimateDecision(
+                strategy=StrategyMode.SOLAR_THERMAL_BANK_HEAT,
+                recommended_hvac_mode="heat",
+                recommended_fan_mode="auto",
+                effective_target_temp_c=cfg.free_heat_target_c,
+                zone_commands=tuple(zone_cmds),
+                reason=(
+                    f"Pre-peak solar thermal banking ({pv_str} before {peak_str} peak): "
+                    f"forecast {forecast:.1f}°C < {cfg.free_heat_forecast_threshold_c:.1f}°C; "
+                    f"pre-heating house to {cfg.free_heat_target_c:.1f}°C"
                 ),
                 diagnostics=diag,
                 **base_flags,
@@ -911,6 +1007,7 @@ class SmartClimateEngine:
             in (
                 StrategyMode.FREE_PERIOD_PRECOOL,
                 StrategyMode.SOLAR_SURPLUS_COOL,
+                StrategyMode.SOLAR_THERMAL_BANK_COOL,
                 StrategyMode.PEAK_BATTERY_COOL,
                 StrategyMode.STANDARD_COMFORT_COOL,
                 StrategyMode.RESIDUAL_COLD_FLUSH,

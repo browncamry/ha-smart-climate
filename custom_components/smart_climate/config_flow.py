@@ -32,6 +32,7 @@ from .const import (
     CONF_ENABLE_FREE_PERIOD,
     CONF_ENABLE_MORNING_WARMUP,
     CONF_ENABLE_OVERNIGHT_HEATING,
+    CONF_ENABLE_SOLAR_BANKING,
     CONF_FORECAST_MAX_SENSOR,
     CONF_FREE_COOL_TARGET,
     CONF_FREE_EARLY_MIN_USABLE_KWH,
@@ -67,6 +68,7 @@ from .const import (
     CONF_PROJECTED_SOC_MIN,
     CONF_PV_POWER_SENSOR,
     CONF_PV_SURPLUS_KW,
+    CONF_SOLAR_BANKING_LEAD_MINUTES,
     CONF_TARGET_CO2_PPM,
     CONF_VENT_DAMPER_MILD_PCT,
     CONF_VENT_DAMPER_WARM_PCT,
@@ -111,6 +113,7 @@ from .const import (
     DEFAULT_PROJECTED_SOC_ABUNDANT,
     DEFAULT_PROJECTED_SOC_MIN,
     DEFAULT_PV_SURPLUS_KW,
+    DEFAULT_SOLAR_BANKING_LEAD_MINUTES,
     DEFAULT_TARGET_CO2_PPM,
     DEFAULT_VENT_DAMPER_MILD_PCT,
     DEFAULT_VENT_DAMPER_WARM_PCT,
@@ -534,12 +537,46 @@ class SmartClimateConfigFlow(ConfigFlow, domain=DOMAIN):
                 ] = selector.BooleanSelector()
 
         if self._data.get(CONF_PV_POWER_SENSOR):
+            is_solar_only = not bool(self._data.get(CONF_BATTERY_SOC_SENSOR))
             fields[
                 vol.Required(
                     CONF_PV_SURPLUS_KW,
                     default=float(self._data.get(CONF_PV_SURPLUS_KW, DEFAULT_PV_SURPLUS_KW)),
                 )
             ] = _number_selector(0.5, 20.0, 0.5)
+            fields[
+                vol.Required(
+                    CONF_ENABLE_SOLAR_BANKING,
+                    default=bool(self._data.get(CONF_ENABLE_SOLAR_BANKING, is_solar_only)),
+                )
+            ] = selector.BooleanSelector()
+            fields[
+                vol.Required(
+                    CONF_SOLAR_BANKING_LEAD_MINUTES,
+                    default=int(
+                        self._data.get(
+                            CONF_SOLAR_BANKING_LEAD_MINUTES, DEFAULT_SOLAR_BANKING_LEAD_MINUTES
+                        )
+                    ),
+                )
+            ] = _number_selector(30, 360, 30)
+            if not self._data.get(CONF_ENABLE_FREE_PERIOD, DEFAULT_ENABLE_FREE_PERIOD):
+                fields[
+                    vol.Required(
+                        CONF_FREE_COOL_TARGET,
+                        default=float(
+                            self._data.get(CONF_FREE_COOL_TARGET, DEFAULT_FREE_COOL_TARGET)
+                        ),
+                    )
+                ] = _number_selector(16.0, 25.0, 0.5)
+                fields[
+                    vol.Required(
+                        CONF_FREE_HEAT_TARGET,
+                        default=float(
+                            self._data.get(CONF_FREE_HEAT_TARGET, DEFAULT_FREE_HEAT_TARGET)
+                        ),
+                    )
+                ] = _number_selector(18.0, 26.0, 0.5)
 
         if self._data.get(CONF_BATTERY_SOC_SENSOR):
             cap_val = self._data.get(CONF_BATTERY_CAPACITY_KWH)
@@ -813,12 +850,29 @@ class SmartClimateOptionsFlow(OptionsFlow):
             ] = _number_selector(1.0, 20.0, 0.5)
 
         if current.get(CONF_PV_POWER_SENSOR):
+            is_solar_only = not bool(current.get(CONF_BATTERY_SOC_SENSOR))
             fields[
                 vol.Required(
                     CONF_PV_SURPLUS_KW,
                     default=float(current.get(CONF_PV_SURPLUS_KW, DEFAULT_PV_SURPLUS_KW)),
                 )
             ] = _number_selector(0.5, 20.0, 0.5)
+            fields[
+                vol.Required(
+                    CONF_ENABLE_SOLAR_BANKING,
+                    default=bool(current.get(CONF_ENABLE_SOLAR_BANKING, is_solar_only)),
+                )
+            ] = selector.BooleanSelector()
+            fields[
+                vol.Required(
+                    CONF_SOLAR_BANKING_LEAD_MINUTES,
+                    default=int(
+                        current.get(
+                            CONF_SOLAR_BANKING_LEAD_MINUTES, DEFAULT_SOLAR_BANKING_LEAD_MINUTES
+                        )
+                    ),
+                )
+            ] = _number_selector(30, 360, 30)
 
         if current.get(CONF_BATTERY_SOC_SENSOR):
             existing_cap = current.get(CONF_BATTERY_CAPACITY_KWH)

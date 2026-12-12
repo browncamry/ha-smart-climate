@@ -866,6 +866,89 @@ class TestSmartClimateEngine(unittest.TestCase):
         self.assertEqual(dec_static.strategy, StrategyMode.FREE_PERIOD_PREHEAT)
         self.assertEqual(dec_static.effective_target_temp_c, 23.0)
 
+    def test_pre_peak_solar_thermal_banking_for_solar_only_home(self) -> None:
+        # 12 kW solar-only home (no battery, no free tariff), peak 15:00-21:00, 3h lead (12:00-15:00)
+        cfg = ClimateConfig(
+            has_solar=True,
+            has_battery=False,
+            enable_free_period=False,
+            enable_solar_banking=True,
+            solar_banking_lead_minutes=180,
+            peak_start=datetime(2026, 1, 15, 15, 0).time(),
+            peak_end=datetime(2026, 1, 15, 21, 0).time(),
+            pv_surplus_kw=4.0,
+        )
+        engine = SmartClimateEngine(cfg)
+
+        # 13:00 sunny (8.5 kW PV, 0 kW grid import, 34°C forecast) -> banks whole house to 20°C!
+        dec_bank = engine.evaluate(
+            ClimateSnapshot(
+                now=datetime(2026, 1, 15, 13, 0),
+                zones=_zones(master=23.0, kids=23.0, living=23.0),
+                forecast_max_temp_c=34.0,
+                pv_power_kw=8.5,
+                grid_import_kw=0.0,
+            )
+        )
+        self.assertEqual(dec_bank.strategy, StrategyMode.SOLAR_THERMAL_BANK_COOL)
+        self.assertEqual(dec_bank.recommended_hvac_mode, "cool")
+        self.assertEqual(dec_bank.effective_target_temp_c, 20.0)
+        self.assertTrue(all(c.hvac_mode == "heat_cool" and c.target_temp_c == 20.0 for c in dec_bank.zone_commands))
+
+        # Cloudy midday (2.0 kW PV < 4.0 kW) -> does NOT pull paid grid power
+        dec_cloudy = SmartClimateEngine(cfg).evaluate(
+            ClimateSnapshot(
+                now=datetime(2026, 1, 15, 13, 0),
+                zones=_zones(master=23.0, kids=23.0, living=23.0),
+                forecast_max_temp_c=34.0,
+                pv_power_kw=2.0,
+                grid_import_kw=0.2,
+            )
+        )
+        self.assertEqual(dec_cloudy.strategy, StrategyMode.IDLE)
+
+        # High appliance load causing grid import > 0.5 kW despite PV -> skips banking
+        dec_importing = SmartClimateEngine(cfg).evaluate(
+            ClimateSnapshot(
+                now=datetime(2026, 1, 15, 13, 0),
+                zones=_zones(master=23.0, kids=23.0, living=23.0),
+                forecast_max_temp_c=34.0,
+                pv_power_kw=6.0,
+                grid_import_kw=1.8,
+            )
+        )
+        self.assertNotEqual(dec_importing.strategy, StrategyMode.SOLAR_THERMAL_BANK_COOL)
+
+        # Solar + battery home opted into solar banking waits until battery >= 90% SOC
+        bat_cfg = ClimateConfig(
+            has_solar=True,
+            has_battery=True,
+            enable_free_period=False,
+            enable_solar_banking=True,
+            peak_start=datetime(2026, 1, 15, 15, 0).time(),
+        )
+        dec_bat_charging = SmartClimateEngine(bat_cfg).evaluate(
+            ClimateSnapshot(
+                now=datetime(2026, 1, 15, 13, 0),
+                zones=_zones(master=23.0, kids=23.0, living=23.0),
+                forecast_max_temp_c=34.0,
+                pv_power_kw=7.0,
+                battery_soc_pct=75.0,
+            )
+        )
+        self.assertEqual(dec_bat_charging.strategy, StrategyMode.IDLE)
+
+        dec_bat_full = SmartClimateEngine(bat_cfg).evaluate(
+            ClimateSnapshot(
+                now=datetime(2026, 1, 15, 13, 0),
+                zones=_zones(master=23.0, kids=23.0, living=23.0),
+                forecast_max_temp_c=34.0,
+                pv_power_kw=7.0,
+                battery_soc_pct=96.0,
+            )
+        )
+        self.assertEqual(dec_bat_full.strategy, StrategyMode.SOLAR_THERMAL_BANK_COOL)
+
     def test_cold_room_overnight_alert_latch_and_reset(self) -> None:
         engine = SmartClimateEngine(ClimateConfig(cold_alert_temp_c=22.0))
 

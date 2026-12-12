@@ -37,6 +37,7 @@ from .const import (
     CONF_ENABLE_FREE_PERIOD,
     CONF_ENABLE_MORNING_WARMUP,
     CONF_ENABLE_OVERNIGHT_HEATING,
+    CONF_ENABLE_SOLAR_BANKING,
     CONF_FORECAST_MAX_SENSOR,
     CONF_FREE_COOL_FORECAST_THRESHOLD,
     CONF_FREE_COOL_TARGET,
@@ -82,6 +83,7 @@ from .const import (
     CONF_PV_POWER_SENSOR,
     CONF_PV_SURPLUS_EXIT_KW,
     CONF_PV_SURPLUS_KW,
+    CONF_SOLAR_BANKING_LEAD_MINUTES,
     CONF_TARGET_CO2_PPM,
     CONF_TARGET_HUMIDITY_HOT,
     CONF_TARGET_HUMIDITY_MILD,
@@ -144,6 +146,7 @@ from .const import (
     DEFAULT_PV_SURPLUS_EXIT_KW,
     DEFAULT_PV_SURPLUS_KW,
     DEFAULT_SCAN_INTERVAL_SECONDS,
+    DEFAULT_SOLAR_BANKING_LEAD_MINUTES,
     DEFAULT_TARGET_CO2_PPM,
     DEFAULT_TARGET_HUMIDITY_HOT,
     DEFAULT_TARGET_HUMIDITY_MILD,
@@ -343,6 +346,18 @@ class SmartClimateCoordinator(DataUpdateCoordinator[ClimateDecision]):
     def enable_free_period(self) -> bool:
         return bool(self._merged_config().get(CONF_ENABLE_FREE_PERIOD, DEFAULT_ENABLE_FREE_PERIOD))
 
+    @property
+    def is_solar_only(self) -> bool:
+        """True when a PV sensor is configured without a battery SOC sensor."""
+        return self.has_solar and not self.has_battery
+
+    @property
+    def enable_solar_banking(self) -> bool:
+        cfg = self._merged_config()
+        if CONF_ENABLE_SOLAR_BANKING in cfg:
+            return bool(cfg[CONF_ENABLE_SOLAR_BANKING])
+        return self.is_solar_only
+
     # ------------------------------------------------------------------
     # Config assembly
     # ------------------------------------------------------------------
@@ -394,6 +409,12 @@ class SmartClimateCoordinator(DataUpdateCoordinator[ClimateDecision]):
                 cfg.get(CONF_ADAPTIVE_CO2_ENABLED, DEFAULT_ADAPTIVE_CO2_ENABLED)
             ),
             enable_free_period=bool(cfg.get(CONF_ENABLE_FREE_PERIOD, DEFAULT_ENABLE_FREE_PERIOD)),
+            enable_solar_banking=bool(
+                cfg.get(CONF_ENABLE_SOLAR_BANKING, self.is_solar_only)
+            ),
+            solar_banking_lead_minutes=int(
+                cfg.get(CONF_SOLAR_BANKING_LEAD_MINUTES, DEFAULT_SOLAR_BANKING_LEAD_MINUTES)
+            ),
             enable_overnight_heating=bool(
                 cfg.get(CONF_ENABLE_OVERNIGHT_HEATING, DEFAULT_ENABLE_OVERNIGHT_HEATING)
             ),

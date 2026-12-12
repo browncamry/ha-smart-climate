@@ -112,7 +112,7 @@ NUMBERS: tuple[SmartClimateNumberDescription, ...] = (
         mode=NumberMode.BOX,
         config_key=CONF_FREE_COOL_TARGET,
         default_value=DEFAULT_FREE_COOL_TARGET,
-        enabled_fn=lambda c: c.enable_free_period,
+        enabled_fn=lambda c: c.enable_free_period or c.enable_solar_banking,
     ),
     SmartClimateNumberDescription(
         key="free_heat_target",
@@ -125,7 +125,7 @@ NUMBERS: tuple[SmartClimateNumberDescription, ...] = (
         mode=NumberMode.BOX,
         config_key=CONF_FREE_HEAT_TARGET,
         default_value=DEFAULT_FREE_HEAT_TARGET,
-        enabled_fn=lambda c: c.enable_free_period,
+        enabled_fn=lambda c: c.enable_free_period or c.enable_solar_banking,
     ),
     SmartClimateNumberDescription(
         key="target_co2_ppm",
