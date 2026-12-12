@@ -19,6 +19,7 @@ from .const import (
     DEFAULT_ENABLE_OVERNIGHT_HEATING,
     DEFAULT_FREE_COOL_FORECAST_THRESHOLD,
     DEFAULT_FREE_COOL_TARGET,
+    DEFAULT_FREE_EARLY_MIN_SOC,
     DEFAULT_FREE_EARLY_MIN_USABLE_KWH,
     DEFAULT_FREE_EARLY_START_MINUTES,
     DEFAULT_FREE_HEAT_FORECAST_THRESHOLD,
@@ -186,6 +187,7 @@ class ClimateConfig:
     free_heat_forecast_threshold_c: float = DEFAULT_FREE_HEAT_FORECAST_THRESHOLD
     free_heat_target_c: float = DEFAULT_FREE_HEAT_TARGET
     free_early_start_minutes: int = DEFAULT_FREE_EARLY_START_MINUTES
+    free_early_min_soc_pct: float = DEFAULT_FREE_EARLY_MIN_SOC
     free_early_min_usable_kwh: float = DEFAULT_FREE_EARLY_MIN_USABLE_KWH
 
     # Solar & battery

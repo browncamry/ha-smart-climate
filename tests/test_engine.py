@@ -853,14 +853,48 @@ class TestSmartClimateEngine(unittest.TestCase):
         )
         self.assertEqual(dec_low.strategy, StrategyMode.IDLE)
 
-        # Static SOC mode (no battery capacity configured) at 11:15 with 80% SOC (>= 75% abundant) -> starts early
+        # Configurable SOC % mode (default free_early_min_usable_kwh=0.0): 2 hours before free period at 50% SOC!
+        soc_engine = SmartClimateEngine(
+            ClimateConfig(
+                has_battery=True,
+                battery_capacity_kwh=24.0,
+                free_early_start_minutes=120,  # 2 hours before 12:00 -> 10:00
+                free_early_min_soc_pct=50.0,
+                free_early_min_usable_kwh=0.0,
+            )
+        )
+        dec_soc_ok = soc_engine.evaluate(
+            ClimateSnapshot(
+                now=datetime(2026, 1, 15, 10, 15),
+                zones=_zones(master=24.0, kids=24.0),
+                forecast_max_temp_c=35.0,
+                battery_soc_pct=52.0,
+                pv_power_kw=2.0,
+            )
+        )
+        self.assertEqual(dec_soc_ok.strategy, StrategyMode.FREE_PERIOD_PRECOOL)
+        self.assertIn("52%", dec_soc_ok.reason)
+
+        # Hysteresis holds down to 46% (>= 45% exit)
+        dec_soc_hyst = soc_engine.evaluate(
+            ClimateSnapshot(
+                now=datetime(2026, 1, 15, 10, 35),
+                zones=_zones(master=22.0, kids=22.0),
+                forecast_max_temp_c=35.0,
+                battery_soc_pct=46.0,
+                pv_power_kw=2.0,
+            )
+        )
+        self.assertEqual(dec_soc_hyst.strategy, StrategyMode.FREE_PERIOD_PRECOOL)
+
+        # Static SOC mode (no battery capacity configured) at 11:15 with 55% SOC (>= 50% default) -> starts early
         static_engine = SmartClimateEngine(ClimateConfig(has_battery=True, battery_capacity_kwh=None))
         dec_static = static_engine.evaluate(
             ClimateSnapshot(
                 now=datetime(2026, 7, 10, 11, 15),
                 zones=_zones(master=18.0, kids=18.0, living=18.0),
                 forecast_max_temp_c=13.0,
-                battery_soc_pct=80.0,
+                battery_soc_pct=55.0,
             )
         )
         self.assertEqual(dec_static.strategy, StrategyMode.FREE_PERIOD_PREHEAT)

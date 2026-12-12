@@ -41,6 +41,7 @@ from .const import (
     CONF_FORECAST_MAX_SENSOR,
     CONF_FREE_COOL_FORECAST_THRESHOLD,
     CONF_FREE_COOL_TARGET,
+    CONF_FREE_EARLY_MIN_SOC,
     CONF_FREE_EARLY_MIN_USABLE_KWH,
     CONF_FREE_EARLY_START_MINUTES,
     CONF_FREE_HEAT_FORECAST_THRESHOLD,
@@ -108,6 +109,7 @@ from .const import (
     DEFAULT_ENABLE_OVERNIGHT_HEATING,
     DEFAULT_FREE_COOL_FORECAST_THRESHOLD,
     DEFAULT_FREE_COOL_TARGET,
+    DEFAULT_FREE_EARLY_MIN_SOC,
     DEFAULT_FREE_EARLY_MIN_USABLE_KWH,
     DEFAULT_FREE_EARLY_START_MINUTES,
     DEFAULT_FREE_HEAT_FORECAST_THRESHOLD,
@@ -459,6 +461,9 @@ class SmartClimateCoordinator(DataUpdateCoordinator[ClimateDecision]):
             free_heat_target_c=float(cfg.get(CONF_FREE_HEAT_TARGET, DEFAULT_FREE_HEAT_TARGET)),
             free_early_start_minutes=int(
                 cfg.get(CONF_FREE_EARLY_START_MINUTES, DEFAULT_FREE_EARLY_START_MINUTES)
+            ),
+            free_early_min_soc_pct=float(
+                cfg.get(CONF_FREE_EARLY_MIN_SOC, DEFAULT_FREE_EARLY_MIN_SOC)
             ),
             free_early_min_usable_kwh=float(
                 cfg.get(CONF_FREE_EARLY_MIN_USABLE_KWH, DEFAULT_FREE_EARLY_MIN_USABLE_KWH)

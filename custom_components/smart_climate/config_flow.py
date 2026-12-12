@@ -35,6 +35,7 @@ from .const import (
     CONF_ENABLE_SOLAR_BANKING,
     CONF_FORECAST_MAX_SENSOR,
     CONF_FREE_COOL_TARGET,
+    CONF_FREE_EARLY_MIN_SOC,
     CONF_FREE_EARLY_MIN_USABLE_KWH,
     CONF_FREE_EARLY_START_MINUTES,
     CONF_FREE_HEAT_TARGET,
@@ -85,6 +86,7 @@ from .const import (
     DEFAULT_ENABLE_MORNING_WARMUP,
     DEFAULT_ENABLE_OVERNIGHT_HEATING,
     DEFAULT_FREE_COOL_TARGET,
+    DEFAULT_FREE_EARLY_MIN_SOC,
     DEFAULT_FREE_EARLY_MIN_USABLE_KWH,
     DEFAULT_FREE_EARLY_START_MINUTES,
     DEFAULT_FREE_HEAT_TARGET,
@@ -482,6 +484,14 @@ class SmartClimateConfigFlow(ConfigFlow, domain=DOMAIN):
                 ] = _number_selector(0, 180, 15)
                 fields[
                     vol.Required(
+                        CONF_FREE_EARLY_MIN_SOC,
+                        default=float(
+                            self._data.get(CONF_FREE_EARLY_MIN_SOC, DEFAULT_FREE_EARLY_MIN_SOC)
+                        ),
+                    )
+                ] = _number_selector(10.0, 95.0, 5.0)
+                fields[
+                    vol.Required(
                         CONF_FREE_EARLY_MIN_USABLE_KWH,
                         default=float(
                             self._data.get(
@@ -489,7 +499,7 @@ class SmartClimateConfigFlow(ConfigFlow, domain=DOMAIN):
                             )
                         ),
                     )
-                ] = _number_selector(1.0, 50.0, 0.5)
+                ] = _number_selector(0.0, 50.0, 0.5)
 
         if self._data.get(CONF_ENABLE_OVERNIGHT_HEATING, DEFAULT_ENABLE_OVERNIGHT_HEATING):
             fields[
@@ -764,13 +774,19 @@ class SmartClimateOptionsFlow(OptionsFlow):
                         ),
                     ): _number_selector(0, 180, 15),
                     vol.Required(
+                        CONF_FREE_EARLY_MIN_SOC,
+                        default=float(
+                            current.get(CONF_FREE_EARLY_MIN_SOC, DEFAULT_FREE_EARLY_MIN_SOC)
+                        ),
+                    ): _number_selector(10.0, 95.0, 5.0),
+                    vol.Required(
                         CONF_FREE_EARLY_MIN_USABLE_KWH,
                         default=float(
                             current.get(
                                 CONF_FREE_EARLY_MIN_USABLE_KWH, DEFAULT_FREE_EARLY_MIN_USABLE_KWH
                             )
                         ),
-                    ): _number_selector(1.0, 50.0, 0.5),
+                    ): _number_selector(0.0, 50.0, 0.5),
                 }
                 if current.get(CONF_BATTERY_SOC_SENSOR)
                 else {}

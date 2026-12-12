@@ -1543,7 +1543,10 @@ class SmartClimateEngine:
             return False, None
 
         start_str = cfg.free_period_start.strftime("%H:%M")
-        if usable_kwh is not None:
+        soc = snapshot.battery_soc_pct
+
+        # Optional usable-kWh gate when explicitly configured (> 0) and capacity is known
+        if usable_kwh is not None and cfg.free_early_min_usable_kwh > 0.0:
             min_kwh = cfg.free_early_min_usable_kwh
             threshold = max(0.0, min_kwh - 1.5) if st.early_free_active else min_kwh
             if usable_kwh >= threshold:
@@ -1552,13 +1555,13 @@ class SmartClimateEngine:
             st.early_free_active = False
             return False, None
 
-        # Static SOC % fallback when battery_capacity_kwh is not configured
-        soc = snapshot.battery_soc_pct
-        min_soc = cfg.peak_soc_abundant_pct
-        threshold_soc = max(0.0, min_soc - 10.0) if st.early_free_active else min_soc
+        # Primary configurable SOC % threshold (e.g., >= 50% with 5% hysteresis)
+        min_soc = cfg.free_early_min_soc_pct
+        threshold_soc = max(0.0, min_soc - 5.0) if st.early_free_active else min_soc
         if soc >= threshold_soc:
             st.early_free_active = True
-            return True, f"SOC {soc:.0f}% >= {min_soc:.0f}% before {start_str}"
+            kwh_note = f" ({usable_kwh:.1f} kWh usable)" if usable_kwh is not None else ""
+            return True, f"SOC {soc:.0f}%{kwh_note} >= {min_soc:.0f}% before {start_str}"
         st.early_free_active = False
         return False, None
 
