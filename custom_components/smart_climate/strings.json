@@ -5,10 +5,12 @@
     },
     "step": {
       "user": {
-        "title": "Step 1 of 4: HVAC Type",
-        "description": "Select your HVAC architecture. Starts safely in Dry-Run mode so you can observe recommendations before enabling active control.",
+        "title": "Step 1 of 4: Your Home Setup",
+        "description": "Tell us about your HVAC, solar, and battery so we only ask for sensors you actually own. Starts safely in Dry-Run mode.",
         "data": {
           "hvac_topology": "HVAC System Type",
+          "has_solar": "I have Solar PV Panels",
+          "has_battery": "I have a Home Battery",
           "dry_run": "Start in Dry-Run Mode (Advise Only)"
         }
       },

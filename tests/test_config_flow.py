@@ -103,16 +103,21 @@ class TestConfigAndOptionsFlow(unittest.TestCase):
     def test_four_step_ducted_setup_wizard_produces_flat_entry_data(self) -> None:
         flow = SmartClimateConfigFlow()
 
-        # Step 1: user
+        # Step 1: user (asks HVAC type, solar, battery, dry-run)
         form1 = _run_coro(flow.async_step_user())
         self.assertEqual(form1["step_id"], "user")
         top1, _ = _schema_keys(form1["data_schema"])
-        self.assertEqual(top1, {CONF_HVAC_TOPOLOGY, CONF_DRY_RUN})
+        self.assertEqual(top1, {CONF_HVAC_TOPOLOGY, "has_solar", "has_battery", CONF_DRY_RUN})
 
-        # Submit Step 1 -> Step 2: hvac (with collapsed dampers section)
+        # Submit Step 1 (solar + battery) -> Step 2: hvac (with collapsed dampers section)
         form2 = _run_coro(
             flow.async_step_user(
-                {CONF_HVAC_TOPOLOGY: HvacTopology.DUCTED_ZONES.value, CONF_DRY_RUN: True}
+                {
+                    CONF_HVAC_TOPOLOGY: HvacTopology.DUCTED_ZONES.value,
+                    "has_solar": True,
+                    "has_battery": True,
+                    CONF_DRY_RUN: True,
+                }
             )
         )
         self.assertEqual(form2["step_id"], "hvac")
@@ -197,6 +202,71 @@ class TestConfigAndOptionsFlow(unittest.TestCase):
         self.assertEqual(data[CONF_PROJECTED_SOC_MIN], 35.0)
         for sec in SECTION_KEYS:
             self.assertNotIn(sec, data)
+        self.assertNotIn("has_solar", data)
+        self.assertNotIn("has_battery", data)
+
+    def test_step1_solar_and_battery_toggles_tailor_step3_sensors(self) -> None:
+        # 1. No Solar, No Battery -> Step 3 shows only Weather + collapsed room_sensors
+        grid_flow = SmartClimateConfigFlow()
+        _run_coro(
+            grid_flow.async_step_user(
+                {
+                    CONF_HVAC_TOPOLOGY: HvacTopology.SINGLE_ZONE.value,
+                    "has_solar": False,
+                    "has_battery": False,
+                    CONF_DRY_RUN: True,
+                }
+            )
+        )
+        form_grid = _run_coro(grid_flow.async_step_hvac({CONF_MAIN_CLIMATE: "climate.split"}))
+        top_grid, sec_grid = _schema_keys(form_grid["data_schema"])
+        self.assertEqual(top_grid, {CONF_WEATHER_ENTITY})
+        self.assertEqual(set(sec_grid.keys()), {"room_sensors"})
+
+        # 2. Solar Only -> Step 3 shows Weather + PV + grid_meters + room_sensors (no battery fields)
+        solar_flow = SmartClimateConfigFlow()
+        _run_coro(
+            solar_flow.async_step_user(
+                {
+                    CONF_HVAC_TOPOLOGY: HvacTopology.SINGLE_ZONE.value,
+                    "has_solar": True,
+                    "has_battery": False,
+                    CONF_DRY_RUN: True,
+                }
+            )
+        )
+        form_solar = _run_coro(solar_flow.async_step_hvac({CONF_MAIN_CLIMATE: "climate.split"}))
+        top_solar, sec_solar = _schema_keys(form_solar["data_schema"])
+        self.assertEqual(top_solar, {CONF_WEATHER_ENTITY, CONF_PV_POWER_SENSOR})
+        self.assertEqual(set(sec_solar.keys()), {"grid_meters", "room_sensors"})
+
+        # 3. Reconfigure pre-checks flags from existing sensors and clears unchecked battery
+        existing = FakeConfigEntry(
+            data={
+                CONF_HVAC_TOPOLOGY: HvacTopology.SINGLE_ZONE.value,
+                CONF_MAIN_CLIMATE: "climate.split",
+                CONF_PV_POWER_SENSOR: "sensor.pv",
+                CONF_BATTERY_SOC_SENSOR: "sensor.soc",
+                CONF_BATTERY_CAPACITY_KWH: 13.5,
+            }
+        )
+        rec_flow = SmartClimateConfigFlow()
+        rec_flow._test_reconfigure_entry = existing
+        _run_coro(rec_flow.async_step_reconfigure())
+        self.assertTrue(rec_flow._has_solar)
+        self.assertTrue(rec_flow._has_battery)
+        _run_coro(
+            rec_flow.async_step_user(
+                {
+                    CONF_HVAC_TOPOLOGY: HvacTopology.SINGLE_ZONE.value,
+                    "has_solar": True,
+                    "has_battery": False,
+                    CONF_DRY_RUN: False,
+                }
+            )
+        )
+        self.assertNotIn(CONF_BATTERY_SOC_SENSOR, rec_flow._data)
+        self.assertNotIn(CONF_BATTERY_CAPACITY_KWH, rec_flow._data)
 
     def test_multi_split_requires_at_least_one_climate_unit(self) -> None:
         flow = SmartClimateConfigFlow()
@@ -305,6 +375,8 @@ class TestConfigAndOptionsFlow(unittest.TestCase):
         step_forms = [
             _run_coro(flow.async_step_user()),
         ]
+        flow._has_solar = True
+        flow._has_battery = True
         flow._data = {
             CONF_HVAC_TOPOLOGY: HvacTopology.DUCTED_ZONES.value,
             CONF_PV_POWER_SENSOR: "sensor.pv",
