@@ -1321,7 +1321,7 @@ class TestSmartClimateEngine(unittest.TestCase):
         )
         engine = SmartClimateEngine(cfg)
 
-        # 21:34 (post-peak evening off-peak), indoor 25°C, outdoor 22°C, 0 PV -> cools to 22°C!
+        # 21:34 (post-peak evening off-peak, before 22:00 bedtime) -> cools bedrooms AND living to 22°C
         dec_evening = engine.evaluate(
             ClimateSnapshot(
                 now=datetime(2026, 1, 15, 21, 34),
@@ -1335,12 +1335,14 @@ class TestSmartClimateEngine(unittest.TestCase):
         self.assertEqual(dec_evening.recommended_hvac_mode, "cool")
         self.assertEqual(dec_evening.ideal_temp_c, 22.0)
         self.assertEqual(dec_evening.effective_target_temp_c, 22.0)
+        ev_map = {c.entity_id: c for c in dec_evening.zone_commands}
+        self.assertEqual(ev_map["climate.living"].hvac_mode, "heat_cool")
 
-        # Still works at 22:30 (warm summer evening before midnight)
+        # At 22:30 / 23:35 (after 22:00 overnight start) -> cools bedrooms ONLY, turns living room OFF!
         dec_late = engine.evaluate(
             ClimateSnapshot(
-                now=datetime(2026, 1, 15, 22, 30),
-                zones=_zones(master=24.0, kids=24.0, living=24.0),
+                now=datetime(2026, 1, 15, 23, 35),
+                zones=_zones(master=24.0, kids=24.0, living=25.0),
                 outdoor_temp_c=21.0,
                 forecast_max_temp_c=31.0,
                 pv_power_kw=0.0,
@@ -1348,6 +1350,10 @@ class TestSmartClimateEngine(unittest.TestCase):
         )
         self.assertEqual(dec_late.strategy, StrategyMode.STANDARD_COMFORT_COOL)
         self.assertEqual(dec_late.recommended_hvac_mode, "cool")
+        late_map = {c.entity_id: c for c in dec_late.zone_commands}
+        self.assertEqual(late_map["climate.master_leisur"].hvac_mode, "heat_cool")
+        self.assertEqual(late_map["climate.m_js_rooms"].hvac_mode, "heat_cool")
+        self.assertEqual(late_map["climate.living"].hvac_mode, "off")
 
         # During peak (18:00), still protects against expensive peak grid import
         dec_peak = SmartClimateEngine(cfg).evaluate(

@@ -294,6 +294,7 @@ class SmartClimateEngine:
                     base_flags=base_flags,
                     diag=diag,
                     allow_heating=not overnight_active,
+                    include_living=not overnight_active,
                 )
                 if offpeak_decision is not None:
                     return self._finalize(offpeak_decision, snapshot)
@@ -869,6 +870,7 @@ class SmartClimateEngine:
         base_flags: dict[str, object],
         diag: dict[str, object],
         allow_heating: bool = True,
+        include_living: bool = True,
     ) -> ClimateDecision | None:
         """Off-peak comfort cooling/heating for no-solar homes and post-peak solar-only evenings."""
         cfg = self.config
@@ -897,7 +899,8 @@ class SmartClimateEngine:
             active_cool: list[str] = []
             zone_cmds: list[ZoneCommand] = []
             for z in snapshot.zones:
-                if z.current_temp_c is not None and z.current_temp_c > cool_threshold:
+                eligible = z.role == "bedroom" or include_living
+                if eligible and z.current_temp_c is not None and z.current_temp_c > cool_threshold:
                     active_cool.append(z.entity_id)
                     zone_cmds.append(
                         ZoneCommand(
