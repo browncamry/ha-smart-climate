@@ -255,6 +255,7 @@ class EngineState:
     last_strategy: StrategyMode = StrategyMode.IDLE
     last_commanded_hvac_mode: str | None = None
     last_mode_change_at: datetime | None = None
+    last_compressor_off_at: datetime | None = None
     last_active_zone_ids: tuple[str, ...] = ()
     high_usage_since: datetime | None = None
     early_free_active: bool = False

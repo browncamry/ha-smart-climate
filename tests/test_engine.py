@@ -570,6 +570,34 @@ class TestSmartClimateEngine(unittest.TestCase):
         self.assertEqual(dec_restart.recommended_hvac_mode, "cool")
         self.assertEqual(dec_restart.effective_target_temp_c, 24.0)
 
+        # Fresh startup after HA restart (unavailable -> off -> cool within 2 min) must NOT trigger min-off cooldown
+        boot_engine = SmartClimateEngine(
+            ClimateConfig(
+                has_solar=True,
+                has_battery=False,
+                base_ideal_temp_c=22.0,
+                peak_start=datetime(2026, 1, 15, 15, 0).time(),
+                peak_end=datetime(2026, 1, 15, 21, 0).time(),
+            )
+        )
+        # First tick right after HA boot: sensors not ready yet -> IDLE / off
+        dec_boot = boot_engine.evaluate(
+            ClimateSnapshot(now=datetime(2026, 1, 15, 21, 41), zones=[])
+        )
+        self.assertEqual(dec_boot.recommended_hvac_mode, "off")
+        # 2 minutes later: sensors report 25°C -> cools immediately without bogus 15-min wait!
+        dec_ready = boot_engine.evaluate(
+            ClimateSnapshot(
+                now=datetime(2026, 1, 15, 21, 43),
+                zones=_zones(master=25.0, kids=25.0, living=25.0),
+                outdoor_temp_c=22.0,
+                pv_power_kw=0.0,
+            )
+        )
+        self.assertFalse(dec_ready.cycle_guard_held)
+        self.assertEqual(dec_ready.recommended_hvac_mode, "cool")
+        self.assertEqual(dec_ready.effective_target_temp_c, 22.0)
+
     def test_no_solar_no_battery_offpeak_comfort_and_peak_protection(self) -> None:
         engine = SmartClimateEngine(
             ClimateConfig(

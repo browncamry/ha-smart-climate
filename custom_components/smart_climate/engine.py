@@ -1628,10 +1628,15 @@ class SmartClimateEngine:
                         ),
                     )
 
-            # 3. Minimum OFF cooldown: avoid restarting a compressor right after shutting off
-            if prev_mode not in COMPRESSOR_MODES and new_mode in COMPRESSOR_MODES:
-                if elapsed < timedelta(minutes=min_off):
-                    remaining = max(1, min_off - int(elapsed.total_seconds() // 60))
+            # 3. Minimum OFF cooldown: only after a compressor mode actually shut off
+            if (
+                prev_mode not in COMPRESSOR_MODES
+                and new_mode in COMPRESSOR_MODES
+                and st.last_compressor_off_at is not None
+            ):
+                off_elapsed = now - st.last_compressor_off_at
+                if off_elapsed < timedelta(minutes=min_off):
+                    remaining = max(1, min_off - int(off_elapsed.total_seconds() // 60))
                     held_zones = (
                         self._all_zones_off(snapshot.zones) if prev_mode == "off" else ()
                     )
@@ -1650,6 +1655,8 @@ class SmartClimateEngine:
 
         if prev_mode != new_mode:
             st.last_mode_change_at = now
+            if prev_mode in COMPRESSOR_MODES and new_mode not in COMPRESSOR_MODES:
+                st.last_compressor_off_at = now
             if prev_mode == "cool":
                 st.last_cool_ended_at = now
         if new_mode == "fan_only":
