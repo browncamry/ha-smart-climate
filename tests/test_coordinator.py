@@ -293,6 +293,58 @@ class TestSmartClimateCoordinator(unittest.TestCase):
         self.assertEqual(decision.strategy, StrategyMode.COMFORT_FAN_BREEZE)
         self.assertEqual(decision.recommended_hvac_mode, "fan_only")
 
+    def test_snaps_set_temperature_to_entity_target_temp_step(self) -> None:
+        dt_util.now = lambda: datetime(2026, 1, 15, 21, 35)
+        hass = FakeHass()
+        hass.states.set("climate.main", "cool", {"fan_mode": "auto"})
+        hass.states.set(
+            "climate.zone_1",
+            "heat_cool",
+            {
+                "current_temperature": 25.5,
+                "temperature": 22.0,
+                "target_temp_step": 1.0,
+                "min_temp": 18.0,
+                "max_temp": 30.0,
+            },
+        )
+        hass.states.set("sensor.pv", "0.0")
+        entry = FakeConfigEntry(
+            data={
+                CONF_HVAC_TOPOLOGY: HvacTopology.DUCTED_ZONES.value,
+                CONF_MAIN_CLIMATE: "climate.main",
+                CONF_BEDROOM_ZONES: ["climate.zone_1"],
+                CONF_PV_POWER_SENSOR: "sensor.pv",
+                CONF_DRY_RUN: False,
+                "base_ideal_temp": 23.5,
+                "peak_start": "15:00",
+                "peak_end": "21:00",
+            }
+        )
+        coordinator = SmartClimateCoordinator(hass, entry)
+        _run_coro(coordinator._async_update_data())
+
+        temp_calls = [
+            data for d, s, data in hass.services.calls if d == "climate" and s == "set_temperature"
+        ]
+        self.assertEqual(len(temp_calls), 1)
+        # 23.5°C snapped to whole-degree step 1.0 -> 24.0°C
+        self.assertEqual(temp_calls[0]["temperature"], 24.0)
+
+        # Once zone reflects 24.0°C, second cycle sends 0 set_temperature calls (idempotent!)
+        hass.services.calls.clear()
+        hass.states.set(
+            "climate.zone_1",
+            "heat_cool",
+            {
+                "current_temperature": 25.5,
+                "temperature": 24.0,
+                "target_temp_step": 1.0,
+            },
+        )
+        _run_coro(coordinator._async_update_data())
+        self.assertEqual(len(hass.services.calls), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

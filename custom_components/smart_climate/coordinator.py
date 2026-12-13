@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 import logging
+import math
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
@@ -219,6 +220,25 @@ def _from_celsius(value_c: float, unit: str | None) -> float:
     return round(value_c, 1)
 
 
+def _snap_target_temp(
+    value_c: float,
+    unit: str | None,
+    step: float | None = None,
+    min_temp: float | None = None,
+    max_temp: float | None = None,
+) -> float:
+    """Convert target °C to the entity's unit and snap to its target_temp_step & min/max bounds."""
+    val = _from_celsius(value_c, unit)
+    if step is not None and step > 0:
+        val = math.floor(val / step + 0.5) * step
+        val = round(val, 0 if step >= 1.0 and float(step).is_integer() else 1)
+    if min_temp is not None:
+        val = max(min_temp, val)
+    if max_temp is not None:
+        val = min(max_temp, val)
+    return val
+
+
 def _normalize_power_kw(value: float, unit: str | None) -> float:
     """Normalize W / kW / MW power readings into kW."""
     if not unit:
@@ -277,6 +297,7 @@ class SmartClimateCoordinator(DataUpdateCoordinator[ClimateDecision]):
             hass, STORAGE_VERSION, f"{DOMAIN}.{entry.entry_id}"
         )
         self.runtime_overrides: dict[str, float] = {}
+        self._override_baselines: dict[str, Any] = {}
         self.last_actions: list[str] = []
         self._cached_forecast_max_c: float | None = None
         self._forecast_fetched_at: datetime | None = None
@@ -298,10 +319,25 @@ class SmartClimateCoordinator(DataUpdateCoordinator[ClimateDecision]):
         if "automation_enabled" in stored:
             self.automation_enabled = bool(stored["automation_enabled"])
         overrides = stored.get("runtime_overrides")
+        baselines = stored.get("override_baselines")
+        if not isinstance(baselines, dict):
+            baselines = {}
         if isinstance(overrides, dict):
-            self.runtime_overrides = {
-                str(k): float(v) for k, v in overrides.items() if _to_float(v) is not None
-            }
+            base_cfg = {**self.entry.data, **self.entry.options}
+            restored: dict[str, float] = {}
+            restored_baselines: dict[str, Any] = {}
+            for k, v in overrides.items():
+                key_s = str(k)
+                parsed = _to_float(v)
+                if parsed is None:
+                    continue
+                # If the user updated this key via Configure/Reconfigure, let the new config win
+                if key_s in baselines and base_cfg.get(key_s) != baselines.get(key_s):
+                    continue
+                restored[key_s] = parsed
+                restored_baselines[key_s] = base_cfg.get(key_s)
+            self.runtime_overrides = restored
+            self._override_baselines = restored_baselines
             self.engine.update_config(self._build_engine_config())
 
     async def _async_save_persisted_state(self) -> None:
@@ -311,6 +347,7 @@ class SmartClimateCoordinator(DataUpdateCoordinator[ClimateDecision]):
                 "dry_run": self.dry_run,
                 "automation_enabled": self.automation_enabled,
                 "runtime_overrides": self.runtime_overrides,
+                "override_baselines": self._override_baselines,
             }
         )
 
@@ -563,6 +600,8 @@ class SmartClimateCoordinator(DataUpdateCoordinator[ClimateDecision]):
         return float(cfg.get(key, default))
 
     async def async_set_live_value(self, key: str, value: float) -> None:
+        base_cfg = {**self.entry.data, **self.entry.options}
+        self._override_baselines[key] = base_cfg.get(key)
         self.runtime_overrides[key] = value
         self.engine.update_config(self._build_engine_config())
         await self._async_save_persisted_state()
@@ -938,14 +977,18 @@ class SmartClimateCoordinator(DataUpdateCoordinator[ClimateDecision]):
                 )
 
             if zcmd.target_temp_c is not None and target_mode != "off":
-                if cur_temp_c is None or abs(cur_temp_c - zcmd.target_temp_c) >= 0.2:
+                zstep = _to_float(zstate.attributes.get("target_temp_step")) if zstate else None
+                zmin = _to_float(zstate.attributes.get("min_temp")) if zstate else None
+                zmax = _to_float(zstate.attributes.get("max_temp")) if zstate else None
+                desired_temp = _snap_target_temp(zcmd.target_temp_c, zunit, zstep, zmin, zmax)
+                if cur_temp_raw is None or abs(cur_temp_raw - desired_temp) >= 0.2:
                     planned_calls.append(
                         (
                             "climate",
                             "set_temperature",
                             {
                                 "entity_id": zcmd.entity_id,
-                                "temperature": _from_celsius(zcmd.target_temp_c, zunit),
+                                "temperature": desired_temp,
                             },
                         )
                     )
@@ -1009,23 +1052,24 @@ class SmartClimateCoordinator(DataUpdateCoordinator[ClimateDecision]):
                     (topology == HvacTopology.SINGLE_ZONE or not decision.zone_commands)
                     and decision.effective_target_temp_c is not None
                     and target_main_mode in ("cool", "heat", "heat_cool", "auto")
-                    and (
-                        cur_main_temp_c is None
-                        or abs(cur_main_temp_c - decision.effective_target_temp_c) >= 0.2
-                    )
                 ):
-                    planned_calls.append(
-                        (
-                            "climate",
-                            "set_temperature",
-                            {
-                                "entity_id": main_entity,
-                                "temperature": _from_celsius(
-                                    decision.effective_target_temp_c, munit
-                                ),
-                            },
-                        )
+                    mstep = _to_float(mstate.attributes.get("target_temp_step")) if mstate else None
+                    mmin = _to_float(mstate.attributes.get("min_temp")) if mstate else None
+                    mmax = _to_float(mstate.attributes.get("max_temp")) if mstate else None
+                    desired_main_temp = _snap_target_temp(
+                        decision.effective_target_temp_c, munit, mstep, mmin, mmax
                     )
+                    if cur_main_temp_raw is None or abs(cur_main_temp_raw - desired_main_temp) >= 0.2:
+                        planned_calls.append(
+                            (
+                                "climate",
+                                "set_temperature",
+                                {
+                                    "entity_id": main_entity,
+                                    "temperature": desired_main_temp,
+                                },
+                            )
+                        )
 
         if not planned_calls:
             self.last_actions = ["No changes required (HVAC already matches target state)"]
