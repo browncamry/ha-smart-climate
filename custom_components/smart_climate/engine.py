@@ -98,6 +98,7 @@ class SmartClimateEngine:
         peak_active = in_time_window(now_t, cfg.peak_start, cfg.peak_end)
         overnight_active = in_time_window(now_t, cfg.overnight_start, cfg.overnight_end)
         night_quiet = in_time_window(now_t, time(0, 0), time(6, 0))
+        day_zone_active = in_time_window(now_t, cfg.day_zone_start, cfg.day_zone_end)
         post_peak_evening_solar_only = (
             cfg.has_solar
             and not cfg.has_battery
@@ -149,6 +150,7 @@ class SmartClimateEngine:
             min(all_indoor_temps) if all_indoor_temps else None
         )
         min_living = min(living_temps) if living_temps else None
+        max_living = max(living_temps) if living_temps else None
 
         # Check economizer availability & supply/in-duct temperature safety
         min_vent_temp = cfg.min_vent_temp_night_c if night_quiet else cfg.min_vent_temp_day_c
@@ -196,6 +198,7 @@ class SmartClimateEngine:
             "hot_duct_reason": hot_duct_reason,
             "early_free_active": early_free_active,
             "cheap_overnight_active": cheap_overnight_active,
+            "day_zone_active": day_zone_active,
             "forecast_max_temp_c": snapshot.forecast_max_temp_c,
             "max_indoor_temp_c": max_indoor,
             "max_bedroom_temp_c": max_bedroom,
@@ -280,6 +283,7 @@ class SmartClimateEngine:
                     snapshot=snapshot,
                     ideal_temp=ideal_temp,
                     max_indoor=max_indoor,
+                    day_zone_active=day_zone_active,
                     base_flags=base_flags,
                     diag=diag,
                 )
@@ -291,6 +295,7 @@ class SmartClimateEngine:
                     ideal_temp=ideal_temp,
                     max_indoor=max_indoor,
                     min_indoor=min_indoor,
+                    day_zone_active=day_zone_active,
                     base_flags=base_flags,
                     diag=diag,
                     allow_heating=not overnight_active,
@@ -309,6 +314,7 @@ class SmartClimateEngine:
                 solar_surplus=solar_surplus,
                 usable_kwh=usable_kwh,
                 projected_soc=projected_soc_pct,
+                day_zone_active=day_zone_active,
                 base_flags=base_flags,
                 diag=diag,
             )
@@ -351,7 +357,12 @@ class SmartClimateEngine:
             return self._finalize(aq_decision, snapshot, bypass_cycle_guard=bypass_for_flush)
 
         # 10. Default Idle / Peak Protection
-        if peak_blocked_reason is not None and max_bedroom is not None and max_bedroom > ideal_temp:
+        peak_ref_temp = (
+            max_living
+            if (cfg.living_day_bedrooms_night and day_zone_active and max_living is not None)
+            else max_bedroom
+        )
+        if peak_blocked_reason is not None and peak_ref_temp is not None and peak_ref_temp > ideal_temp:
             strategy = (
                 StrategyMode.PEAK_BATTERY_PROTECT
                 if cfg.has_battery
@@ -744,6 +755,7 @@ class SmartClimateEngine:
         snapshot: ClimateSnapshot,
         ideal_temp: float,
         max_indoor: float | None,
+        day_zone_active: bool,
         base_flags: dict[str, object],
         diag: dict[str, object],
     ) -> ClimateDecision | None:
@@ -773,7 +785,8 @@ class SmartClimateEngine:
             active_cool_zones: list[str] = []
             zone_cmds: list[ZoneCommand] = []
             for z in snapshot.zones:
-                if z.current_temp_c is not None and z.current_temp_c > cool_threshold:
+                eligible = self._is_zone_eligible(z, snapshot.zones, day_zone_active, True)
+                if eligible and z.current_temp_c is not None and z.current_temp_c > cool_threshold:
                     active_cool_zones.append(z.entity_id)
                     zone_cmds.append(
                         ZoneCommand(
@@ -828,7 +841,8 @@ class SmartClimateEngine:
                 active_heat_zones: list[str] = []
                 heat_cmds: list[ZoneCommand] = []
                 for z in snapshot.zones:
-                    if z.current_temp_c is not None and z.current_temp_c < heat_threshold:
+                    eligible = self._is_zone_eligible(z, snapshot.zones, day_zone_active, True)
+                    if eligible and z.current_temp_c is not None and z.current_temp_c < heat_threshold:
                         active_heat_zones.append(z.entity_id)
                         heat_cmds.append(
                             ZoneCommand(
@@ -867,6 +881,7 @@ class SmartClimateEngine:
         ideal_temp: float,
         max_indoor: float | None,
         min_indoor: float | None,
+        day_zone_active: bool,
         base_flags: dict[str, object],
         diag: dict[str, object],
         allow_heating: bool = True,
@@ -899,7 +914,9 @@ class SmartClimateEngine:
             active_cool: list[str] = []
             zone_cmds: list[ZoneCommand] = []
             for z in snapshot.zones:
-                eligible = z.role == "bedroom" or include_living
+                eligible = self._is_zone_eligible(
+                    z, snapshot.zones, day_zone_active, z.role == "bedroom" or include_living
+                )
                 if eligible and z.current_temp_c is not None and z.current_temp_c > cool_threshold:
                     active_cool.append(z.entity_id)
                     zone_cmds.append(
@@ -955,7 +972,8 @@ class SmartClimateEngine:
                 active_heat: list[str] = []
                 heat_cmds: list[ZoneCommand] = []
                 for z in snapshot.zones:
-                    if z.current_temp_c is not None and z.current_temp_c < heat_threshold:
+                    eligible = self._is_zone_eligible(z, snapshot.zones, day_zone_active, True)
+                    if eligible and z.current_temp_c is not None and z.current_temp_c < heat_threshold:
                         active_heat.append(z.entity_id)
                         heat_cmds.append(
                             ZoneCommand(
@@ -994,6 +1012,7 @@ class SmartClimateEngine:
         solar_surplus: bool,
         usable_kwh: float | None,
         projected_soc: float | None,
+        day_zone_active: bool,
         base_flags: dict[str, object],
         diag: dict[str, object],
     ) -> tuple[ClimateDecision | None, str | None]:
@@ -1049,7 +1068,9 @@ class SmartClimateEngine:
         active_zones: list[str] = []
         zone_cmds: list[ZoneCommand] = []
         for z in snapshot.zones:
-            eligible = z.role == "bedroom" or cfg.cool_living_in_peak
+            eligible = self._is_zone_eligible(
+                z, snapshot.zones, day_zone_active, z.role == "bedroom" or cfg.cool_living_in_peak
+            )
             if eligible and z.current_temp_c is not None and z.current_temp_c > threshold:
                 active_zones.append(z.entity_id)
                 zone_cmds.append(
@@ -1491,6 +1512,22 @@ class SmartClimateEngine:
     # ------------------------------------------------------------------
     # State helpers & anti-short-cycling
     # ------------------------------------------------------------------
+
+    def _is_zone_eligible(
+        self,
+        zone: ZoneReading,
+        all_zones: list[ZoneReading],
+        is_day_window: bool,
+        default_eligible: bool = True,
+    ) -> bool:
+        """Apply Living-by-Day / Bedrooms-by-Night schedule when enabled and both roles exist."""
+        if not self.config.living_day_bedrooms_night:
+            return default_eligible
+        has_living = any(z.role == "living" for z in all_zones)
+        has_bedroom = any(z.role == "bedroom" for z in all_zones)
+        if is_day_window:
+            return zone.role == "living" if has_living else True
+        return zone.role == "bedroom" if has_bedroom else True
 
     def _resolve_zone_mode(self, zone: ZoneReading, desired_main_mode: str) -> str:
         """Choose the active hvac_mode for a zone or independent split unit."""

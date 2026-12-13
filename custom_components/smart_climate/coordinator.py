@@ -35,6 +35,8 @@ from .const import (
     CONF_DAMPER_COVER_ENTITIES,
     CONF_DAMPER_MAX_ENTITIES,
     CONF_DAMPER_MIN_ENTITIES,
+    CONF_DAY_ZONE_END,
+    CONF_DAY_ZONE_START,
     CONF_DRY_RUN,
     CONF_DUCT_TEMP_SENSOR,
     CONF_ECONOMIZER_DELTA_C,
@@ -63,6 +65,7 @@ from .const import (
     CONF_HUMIDITY_SENSORS,
     CONF_HVAC_POWER_KW,
     CONF_HVAC_TOPOLOGY,
+    CONF_LIVING_DAY_BEDROOMS_NIGHT,
     CONF_LIVING_TEMP_SENSORS,
     CONF_LIVING_ZONES,
     CONF_MAIN_CLIMATE,
@@ -112,6 +115,8 @@ from .const import (
     DEFAULT_CHEAP_OVERNIGHT_START,
     DEFAULT_COLD_ALERT_TEMP,
     DEFAULT_COOL_LIVING_IN_PEAK,
+    DEFAULT_DAY_ZONE_END,
+    DEFAULT_DAY_ZONE_START,
     DEFAULT_DRY_RUN,
     DEFAULT_ECONOMIZER_DELTA_C,
     DEFAULT_ECONOMIZER_TRIGGER_TEMP,
@@ -137,6 +142,7 @@ from .const import (
     DEFAULT_HVAC_POWER_KW_MULTI,
     DEFAULT_HVAC_POWER_KW_SINGLE,
     DEFAULT_HVAC_TOPOLOGY,
+    DEFAULT_LIVING_DAY_BEDROOMS_NIGHT,
     DEFAULT_MAX_VENT_SUPPLY_TEMP,
     DEFAULT_MIN_OFF_MINUTES,
     DEFAULT_MIN_RUN_MINUTES,
@@ -495,6 +501,9 @@ class SmartClimateCoordinator(DataUpdateCoordinator[ClimateDecision]):
             cool_living_in_peak=bool(
                 cfg.get(CONF_COOL_LIVING_IN_PEAK, DEFAULT_COOL_LIVING_IN_PEAK)
             ),
+            living_day_bedrooms_night=bool(
+                cfg.get(CONF_LIVING_DAY_BEDROOMS_NIGHT, DEFAULT_LIVING_DAY_BEDROOMS_NIGHT)
+            ),
             free_period_start=parse_hhmm(cfg.get(CONF_FREE_PERIOD_START, DEFAULT_FREE_PERIOD_START)),
             free_period_end=parse_hhmm(cfg.get(CONF_FREE_PERIOD_END, DEFAULT_FREE_PERIOD_END)),
             cheap_overnight_start=parse_hhmm(
@@ -513,6 +522,8 @@ class SmartClimateCoordinator(DataUpdateCoordinator[ClimateDecision]):
             morning_warmup_end=parse_hhmm(
                 cfg.get(CONF_MORNING_WARMUP_END, DEFAULT_MORNING_WARMUP_END)
             ),
+            day_zone_start=parse_hhmm(cfg.get(CONF_DAY_ZONE_START, DEFAULT_DAY_ZONE_START)),
+            day_zone_end=parse_hhmm(cfg.get(CONF_DAY_ZONE_END, DEFAULT_DAY_ZONE_END)),
             base_ideal_temp_c=float(cfg.get(CONF_BASE_IDEAL_TEMP, DEFAULT_BASE_IDEAL_TEMP)),
             free_cool_forecast_threshold_c=float(
                 cfg.get(CONF_FREE_COOL_FORECAST_THRESHOLD, DEFAULT_FREE_COOL_FORECAST_THRESHOLD)

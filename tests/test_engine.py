@@ -1368,6 +1368,78 @@ class TestSmartClimateEngine(unittest.TestCase):
         self.assertEqual(dec_peak.strategy, StrategyMode.PEAK_GRID_PROTECT)
         self.assertEqual(dec_peak.recommended_hvac_mode, "off")
 
+    def test_living_by_day_bedrooms_by_night_schedule(self) -> None:
+        cfg = ClimateConfig(
+            has_solar=True,
+            has_battery=False,
+            enable_free_period=False,
+            enable_solar_banking=True,
+            base_ideal_temp_c=22.0,
+            peak_start=datetime(2026, 1, 15, 15, 0).time(),
+            peak_end=datetime(2026, 1, 15, 21, 0).time(),
+            living_day_bedrooms_night=True,
+            day_zone_start=datetime(2026, 1, 15, 7, 0).time(),
+            day_zone_end=datetime(2026, 1, 15, 21, 30).time(),
+        )
+
+        # 1. Daytime solar surplus (10:30, inside 07:00-21:30) -> Living ON, Bedrooms OFF (even though hot!)
+        dec_day = SmartClimateEngine(cfg).evaluate(
+            ClimateSnapshot(
+                now=datetime(2026, 1, 15, 10, 30),
+                zones=_zones(master=26.5, kids=26.5, living=25.5),
+                forecast_max_temp_c=31.0,
+                pv_power_kw=7.0,
+            )
+        )
+        self.assertEqual(dec_day.strategy, StrategyMode.SOLAR_SURPLUS_COOL)
+        day_map = {c.entity_id: c for c in dec_day.zone_commands}
+        self.assertEqual(day_map["climate.living"].hvac_mode, "heat_cool")
+        self.assertEqual(day_map["climate.master_leisur"].hvac_mode, "off")
+        self.assertEqual(day_map["climate.m_js_rooms"].hvac_mode, "off")
+
+        # 2. Afternoon peak with solar surplus (16:00, still daytime) -> Living ON, Bedrooms OFF
+        dec_peak_solar = SmartClimateEngine(cfg).evaluate(
+            ClimateSnapshot(
+                now=datetime(2026, 1, 15, 16, 0),
+                zones=_zones(master=26.5, kids=26.5, living=25.5),
+                forecast_max_temp_c=31.0,
+                pv_power_kw=6.5,
+            )
+        )
+        self.assertEqual(dec_peak_solar.strategy, StrategyMode.PEAK_BATTERY_COOL)
+        ps_map = {c.entity_id: c for c in dec_peak_solar.zone_commands}
+        self.assertEqual(ps_map["climate.living"].hvac_mode, "heat_cool")
+        self.assertEqual(ps_map["climate.master_leisur"].hvac_mode, "off")
+
+        # 3. Post-peak evening BEFORE day_zone_end (21:15 < 21:30) -> Living ON, Bedrooms OFF
+        dec_ev = SmartClimateEngine(cfg).evaluate(
+            ClimateSnapshot(
+                now=datetime(2026, 1, 15, 21, 15),
+                zones=_zones(master=25.0, kids=25.0, living=25.0),
+                forecast_max_temp_c=31.0,
+                pv_power_kw=0.0,
+            )
+        )
+        self.assertEqual(dec_ev.strategy, StrategyMode.STANDARD_COMFORT_COOL)
+        ev_map = {c.entity_id: c for c in dec_ev.zone_commands}
+        self.assertEqual(ev_map["climate.living"].hvac_mode, "heat_cool")
+        self.assertEqual(ev_map["climate.master_leisur"].hvac_mode, "off")
+
+        # 4. Nighttime AFTER day_zone_end (21:35 >= 21:30) -> Bedrooms ON, Living OFF!
+        dec_night = SmartClimateEngine(cfg).evaluate(
+            ClimateSnapshot(
+                now=datetime(2026, 1, 15, 21, 35),
+                zones=_zones(master=25.0, kids=25.0, living=26.0),
+                forecast_max_temp_c=31.0,
+                pv_power_kw=0.0,
+            )
+        )
+        self.assertEqual(dec_night.strategy, StrategyMode.STANDARD_COMFORT_COOL)
+        night_map = {c.entity_id: c for c in dec_night.zone_commands}
+        self.assertEqual(night_map["climate.master_leisur"].hvac_mode, "heat_cool")
+        self.assertEqual(night_map["climate.m_js_rooms"].hvac_mode, "heat_cool")
+        self.assertEqual(night_map["climate.living"].hvac_mode, "off")
+
 
 if __name__ == "__main__":
     unittest.main()

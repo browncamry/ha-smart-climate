@@ -6,7 +6,7 @@ from enum import StrEnum
 
 DOMAIN = "smart_climate"
 NAME = "Smart Climate Optimizer"
-VERSION = "0.8.0"
+VERSION = "0.8.1"
 
 PLATFORMS: list[str] = ["sensor", "binary_sensor", "switch", "number"]
 
@@ -64,6 +64,7 @@ CONF_OVERNIGHT_FLAT_TARGET = "overnight_flat_target"
 CONF_PEAK_ALLOW_GRID_COOLING = "peak_allow_grid_cooling"
 CONF_PRECOOL_LIVING_IN_FREE = "precool_living_in_free"
 CONF_COOL_LIVING_IN_PEAK = "cool_living_in_peak"
+CONF_LIVING_DAY_BEDROOMS_NIGHT = "living_day_bedrooms_night"
 
 # Config entry keys - Time Windows (HH:MM)
 CONF_FREE_PERIOD_START = "free_period_start"
@@ -76,6 +77,8 @@ CONF_OVERNIGHT_START = "overnight_start"
 CONF_OVERNIGHT_END = "overnight_end"
 CONF_MORNING_WARMUP_START = "morning_warmup_start"
 CONF_MORNING_WARMUP_END = "morning_warmup_end"
+CONF_DAY_ZONE_START = "day_zone_start"
+CONF_DAY_ZONE_END = "day_zone_end"
 
 # Config entry keys - Thresholds & Targets
 CONF_BASE_IDEAL_TEMP = "base_ideal_temp"
@@ -142,6 +145,7 @@ DEFAULT_PEAK_ALLOW_GRID_COOLING = False
 DEFAULT_GRID_INVERT_SIGN = False
 DEFAULT_PRECOOL_LIVING_IN_FREE = False
 DEFAULT_COOL_LIVING_IN_PEAK = False
+DEFAULT_LIVING_DAY_BEDROOMS_NIGHT = False
 
 DEFAULT_FREE_PERIOD_START = "12:00"
 DEFAULT_FREE_PERIOD_END = "14:55"
@@ -153,6 +157,8 @@ DEFAULT_OVERNIGHT_START = "22:00"
 DEFAULT_OVERNIGHT_END = "05:55"
 DEFAULT_MORNING_WARMUP_START = "05:00"
 DEFAULT_MORNING_WARMUP_END = "05:55"
+DEFAULT_DAY_ZONE_START = "07:00"
+DEFAULT_DAY_ZONE_END = "22:00"
 
 DEFAULT_BASE_IDEAL_TEMP = 24.0
 DEFAULT_FREE_COOL_FORECAST_THRESHOLD = 24.0

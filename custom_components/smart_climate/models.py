@@ -16,6 +16,8 @@ from .const import (
     DEFAULT_CHEAP_OVERNIGHT_START,
     DEFAULT_COLD_ALERT_TEMP,
     DEFAULT_COOL_LIVING_IN_PEAK,
+    DEFAULT_DAY_ZONE_END,
+    DEFAULT_DAY_ZONE_START,
     DEFAULT_ECONOMIZER_DELTA_C,
     DEFAULT_ECONOMIZER_TRIGGER_TEMP,
     DEFAULT_ENABLE_CHEAP_OVERNIGHT,
@@ -38,6 +40,7 @@ from .const import (
     DEFAULT_HOT_DUCT_BACKOFF_MINUTES,
     DEFAULT_HVAC_POWER_KW_DUCTED,
     DEFAULT_HVAC_TOPOLOGY,
+    DEFAULT_LIVING_DAY_BEDROOMS_NIGHT,
     DEFAULT_MAX_VENT_SUPPLY_TEMP,
     DEFAULT_MIN_CYCLE_MINUTES,
     DEFAULT_MIN_OFF_MINUTES,
@@ -175,6 +178,7 @@ class ClimateConfig:
     peak_allow_grid_cooling: bool = DEFAULT_PEAK_ALLOW_GRID_COOLING
     precool_living_in_free: bool = DEFAULT_PRECOOL_LIVING_IN_FREE
     cool_living_in_peak: bool = DEFAULT_COOL_LIVING_IN_PEAK
+    living_day_bedrooms_night: bool = DEFAULT_LIVING_DAY_BEDROOMS_NIGHT
 
     # Time windows
     free_period_start: time = field(default_factory=lambda: parse_hhmm(DEFAULT_FREE_PERIOD_START))
@@ -193,6 +197,8 @@ class ClimateConfig:
         default_factory=lambda: parse_hhmm(DEFAULT_MORNING_WARMUP_START)
     )
     morning_warmup_end: time = field(default_factory=lambda: parse_hhmm(DEFAULT_MORNING_WARMUP_END))
+    day_zone_start: time = field(default_factory=lambda: parse_hhmm(DEFAULT_DAY_ZONE_START))
+    day_zone_end: time = field(default_factory=lambda: parse_hhmm(DEFAULT_DAY_ZONE_END))
 
     # Relative temperature & thermal banking
     base_ideal_temp_c: float = DEFAULT_BASE_IDEAL_TEMP

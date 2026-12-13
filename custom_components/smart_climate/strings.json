@@ -205,8 +205,19 @@
           "overnight_use_stepped_curve": "Use Stepped Overnight Comfort Curve (19°C -> 21°C)",
           "overnight_flat_target": "Flat Overnight Heating Target (°C, if stepped curve off)",
           "enable_morning_warmup": "Enable 5 AM Living Room Warm-Up",
+          "living_day_bedrooms_night": "Living by Day, Bedrooms by Night (day = living only, night = bedrooms only)",
           "precool_living_in_free": "Include Living Zone in Free-Period Pre-Cool",
           "cool_living_in_peak": "Include Living Zone in Peak-Hour Cooling"
+        },
+        "sections": {
+          "day_night_zone_schedule": {
+            "name": "Day / Night Zone Schedule Times (Optional)",
+            "description": "Applies when 'Living by Day, Bedrooms by Night' is enabled. Outside this window, bedrooms take over and living zones turn off.",
+            "data": {
+              "day_zone_start": "Daytime Living Zones Start (e.g. 07:00)",
+              "day_zone_end": "Daytime Living Zones End / Bedrooms Take Over (e.g. 22:00)"
+            }
+          }
         }
       },
       "sensors": {
