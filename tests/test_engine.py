@@ -1281,6 +1281,59 @@ class TestSmartClimateEngine(unittest.TestCase):
         self.assertEqual(heat_map["climate.master_leisur"].hvac_mode, "heat_cool")
         self.assertEqual(heat_map["climate.living"].hvac_mode, "heat_cool")
 
+    def test_solar_only_post_peak_evening_offpeak_cooling(self) -> None:
+        # Brother's setup: solar-only (no battery), 3-9pm peak, base ideal 22°C
+        cfg = ClimateConfig(
+            has_solar=True,
+            has_battery=False,
+            enable_free_period=False,
+            base_ideal_temp_c=22.0,
+            peak_start=datetime(2026, 1, 15, 15, 0).time(),
+            peak_end=datetime(2026, 1, 15, 21, 0).time(),
+        )
+        engine = SmartClimateEngine(cfg)
+
+        # 21:34 (post-peak evening off-peak), indoor 25°C, outdoor 22°C, 0 PV -> cools to 22°C!
+        dec_evening = engine.evaluate(
+            ClimateSnapshot(
+                now=datetime(2026, 1, 15, 21, 34),
+                zones=_zones(master=25.0, kids=25.0, living=25.0),
+                outdoor_temp_c=22.0,
+                forecast_max_temp_c=31.0,
+                pv_power_kw=0.0,
+            )
+        )
+        self.assertEqual(dec_evening.strategy, StrategyMode.STANDARD_COMFORT_COOL)
+        self.assertEqual(dec_evening.recommended_hvac_mode, "cool")
+        self.assertEqual(dec_evening.ideal_temp_c, 22.0)
+        self.assertEqual(dec_evening.effective_target_temp_c, 22.0)
+
+        # Still works at 22:30 (warm summer evening before midnight)
+        dec_late = engine.evaluate(
+            ClimateSnapshot(
+                now=datetime(2026, 1, 15, 22, 30),
+                zones=_zones(master=24.0, kids=24.0, living=24.0),
+                outdoor_temp_c=21.0,
+                forecast_max_temp_c=31.0,
+                pv_power_kw=0.0,
+            )
+        )
+        self.assertEqual(dec_late.strategy, StrategyMode.STANDARD_COMFORT_COOL)
+        self.assertEqual(dec_late.recommended_hvac_mode, "cool")
+
+        # During peak (18:00), still protects against expensive peak grid import
+        dec_peak = SmartClimateEngine(cfg).evaluate(
+            ClimateSnapshot(
+                now=datetime(2026, 1, 15, 18, 0),
+                zones=_zones(master=27.0, kids=27.0, living=27.0),
+                outdoor_temp_c=30.0,
+                forecast_max_temp_c=31.0,
+                pv_power_kw=0.5,
+            )
+        )
+        self.assertEqual(dec_peak.strategy, StrategyMode.PEAK_GRID_PROTECT)
+        self.assertEqual(dec_peak.recommended_hvac_mode, "off")
+
 
 if __name__ == "__main__":
     unittest.main()

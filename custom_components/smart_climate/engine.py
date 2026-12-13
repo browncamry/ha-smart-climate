@@ -98,6 +98,13 @@ class SmartClimateEngine:
         peak_active = in_time_window(now_t, cfg.peak_start, cfg.peak_end)
         overnight_active = in_time_window(now_t, cfg.overnight_start, cfg.overnight_end)
         night_quiet = in_time_window(now_t, time(0, 0), time(6, 0))
+        post_peak_evening_solar_only = (
+            cfg.has_solar
+            and not cfg.has_battery
+            and not peak_active
+            and cfg.peak_end != time(0, 0)
+            and in_time_window(now_t, cfg.peak_end, time(0, 0))
+        )
 
         solar_surplus = self._update_solar_surplus(snapshot.pv_power_kw) if cfg.has_solar else False
         usable_kwh, projected_soc_pct, est_runtime_h = self._compute_battery_budget(
@@ -124,6 +131,7 @@ class SmartClimateEngine:
             cheap_overnight_active=cheap_overnight_active,
             solar_surplus=solar_surplus,
             peak_active=peak_active,
+            post_peak_evening_solar_only=post_peak_evening_solar_only,
             forecast_max=snapshot.forecast_max_temp_c,
         )
 
@@ -258,8 +266,8 @@ class SmartClimateEngine:
                 return self._finalize(cheap_decision, snapshot)
 
         # 6. Priority 3: Pre-Peak Solar Thermal Banking, Solar Surplus, or Standard Off-Peak Comfort
-        if not peak_active and not overnight_active:
-            if solar_surplus:
+        if not peak_active and (not overnight_active or post_peak_evening_solar_only):
+            if solar_surplus and not overnight_active:
                 bank_decision = self._evaluate_pre_peak_solar_banking(
                     snapshot=snapshot,
                     base_flags=base_flags,
@@ -277,7 +285,7 @@ class SmartClimateEngine:
                 )
                 if solar_decision is not None:
                     return self._finalize(solar_decision, snapshot)
-            elif not cfg.has_solar:
+            elif not cfg.has_solar or post_peak_evening_solar_only:
                 offpeak_decision = self._evaluate_standard_offpeak(
                     snapshot=snapshot,
                     ideal_temp=ideal_temp,
@@ -285,6 +293,7 @@ class SmartClimateEngine:
                     min_indoor=min_indoor,
                     base_flags=base_flags,
                     diag=diag,
+                    allow_heating=not overnight_active,
                 )
                 if offpeak_decision is not None:
                     return self._finalize(offpeak_decision, snapshot)
@@ -859,8 +868,9 @@ class SmartClimateEngine:
         min_indoor: float | None,
         base_flags: dict[str, object],
         diag: dict[str, object],
+        allow_heating: bool = True,
     ) -> ClimateDecision | None:
-        """Daytime off-peak comfort cooling/heating for homes without rooftop solar."""
+        """Off-peak comfort cooling/heating for no-solar homes and post-peak solar-only evenings."""
         cfg = self.config
         st = self.state
         hyst = cfg.temp_hysteresis_c
@@ -915,6 +925,8 @@ class SmartClimateEngine:
                 )
 
         # Off-Peak Heating on cold days (forecast < 16°C or indoor cold)
+        if not allow_heating:
+            return None
         forecast = snapshot.forecast_max_temp_c
         cold_day = forecast is not None and forecast < cfg.free_heat_forecast_threshold_c
         if cold_day:
@@ -1960,6 +1972,7 @@ class SmartClimateEngine:
         cheap_overnight_active: bool,
         solar_surplus: bool,
         peak_active: bool,
+        post_peak_evening_solar_only: bool,
         forecast_max: float | None,
     ) -> float:
         cfg = self.config
@@ -1972,6 +1985,10 @@ class SmartClimateEngine:
 
         if cheap_overnight_active:
             return cfg.cheap_overnight_cool_target_c
+
+        # Post-peak evening on solar-only homes (sun is down, peak is over): use base comfort temp
+        if post_peak_evening_solar_only:
+            return cfg.base_ideal_temp_c
 
         # Users without solar keep base comfort temp off-peak, relaxing during peak hours
         if not cfg.has_solar:
