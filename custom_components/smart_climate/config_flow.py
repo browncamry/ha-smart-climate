@@ -32,6 +32,8 @@ from .const import (
     CONF_DAMPER_MIN_ENTITIES,
     CONF_DAY_ZONE_END,
     CONF_DAY_ZONE_START,
+    CONF_DISABLED_SENSORS,
+    CONF_DISABLED_ZONES,
     CONF_DRY_RUN,
     CONF_DUCT_TEMP_SENSOR,
     CONF_ECONOMIZER_DELTA_C,
@@ -151,6 +153,7 @@ SECTION_KEYS: frozenset[str] = frozenset(
         "advanced_targets",
         "cheap_overnight_settings",
         "day_night_zone_schedule",
+        "seasonal_exclusions",
         "battery_advanced",
         "solar_banking_advanced",
         "vent_advanced",
@@ -636,6 +639,30 @@ class SmartClimateOptionsFlow(OptionsFlow):
     def _current(self) -> dict[str, Any]:
         return {**self._entry.data, **self._entry.options}
 
+    def _configured_multi_selector(self, entity_ids: list[str]) -> selector.SelectSelector:
+        """Build a multi-select dropdown of already-configured entities with friendly names."""
+        hass = getattr(self, "hass", None)
+        options: list[selector.SelectOptionDict] = []
+        seen: set[str] = set()
+        for entity_id in entity_ids:
+            if not entity_id or entity_id in seen:
+                continue
+            seen.add(entity_id)
+            label = entity_id
+            if hass is not None:
+                state = hass.states.get(entity_id)
+                friendly = state.attributes.get("friendly_name") if state else None
+                if friendly:
+                    label = f"{friendly} ({entity_id})"
+            options.append(selector.SelectOptionDict(value=entity_id, label=label))
+        return selector.SelectSelector(
+            selector.SelectSelectorConfig(
+                options=options,
+                multiple=True,
+                mode=selector.SelectSelectorMode.DROPDOWN,
+            )
+        )
+
     def _save_partial(self, user_input: dict[str, Any]) -> FlowResult:
         """Merge one submenu's fields into existing entry.options without erasing other tabs."""
         updated = dict(self._entry.options)
@@ -1036,6 +1063,38 @@ class SmartClimateOptionsFlow(OptionsFlow):
                     default=bool(current.get(CONF_COOL_LIVING_IN_PEAK, DEFAULT_COOL_LIVING_IN_PEAK)),
                 )
             ] = selector.BooleanSelector()
+
+        all_zones = list(current.get(CONF_BEDROOM_ZONES) or []) + list(
+            current.get(CONF_LIVING_ZONES) or []
+        )
+        all_room_sensors = (
+            list(current.get(CONF_BEDROOM_TEMP_SENSORS) or [])
+            + list(current.get(CONF_LIVING_TEMP_SENSORS) or [])
+            + list(current.get(CONF_CO2_SENSORS) or [])
+            + list(current.get(CONF_HUMIDITY_SENSORS) or [])
+        )
+        seasonal_fields: dict[Any, Any] = {}
+        if all_zones:
+            zone_set = set(all_zones)
+            saved_disabled_zones = [
+                z for z in (current.get(CONF_DISABLED_ZONES) or []) if z in zone_set
+            ]
+            seasonal_fields[
+                vol.Optional(CONF_DISABLED_ZONES, default=saved_disabled_zones)
+            ] = self._configured_multi_selector(all_zones)
+        if all_room_sensors:
+            sensor_set = set(all_room_sensors)
+            saved_disabled_sensors = [
+                s for s in (current.get(CONF_DISABLED_SENSORS) or []) if s in sensor_set
+            ]
+            seasonal_fields[
+                vol.Optional(CONF_DISABLED_SENSORS, default=saved_disabled_sensors)
+            ] = self._configured_multi_selector(all_room_sensors)
+        if seasonal_fields:
+            fields[vol.Required("seasonal_exclusions")] = section(
+                vol.Schema(seasonal_fields),
+                {"collapsed": True},
+            )
 
         return self.async_show_form(step_id="heating_zones", data_schema=vol.Schema(fields))
 

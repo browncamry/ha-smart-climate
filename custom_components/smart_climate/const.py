@@ -45,6 +45,8 @@ CONF_CO2_SENSORS = "co2_sensors"
 CONF_HUMIDITY_SENSORS = "humidity_sensors"
 CONF_BEDROOM_TEMP_SENSORS = "bedroom_temp_sensors"
 CONF_LIVING_TEMP_SENSORS = "living_temp_sensors"
+CONF_DISABLED_ZONES = "disabled_zones"
+CONF_DISABLED_SENSORS = "disabled_sensors"
 
 # Config entry keys - Control & Feature Toggles
 CONF_DRY_RUN = "dry_run"

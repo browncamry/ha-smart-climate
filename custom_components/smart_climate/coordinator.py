@@ -37,6 +37,8 @@ from .const import (
     CONF_DAMPER_MIN_ENTITIES,
     CONF_DAY_ZONE_END,
     CONF_DAY_ZONE_START,
+    CONF_DISABLED_SENSORS,
+    CONF_DISABLED_ZONES,
     CONF_DRY_RUN,
     CONF_DUCT_TEMP_SENSOR,
     CONF_ECONOMIZER_DELTA_C,
@@ -714,11 +716,16 @@ class SmartClimateCoordinator(DataUpdateCoordinator[ClimateDecision]):
             else ()
         )
 
+        disabled_zones = set(cfg.get(CONF_DISABLED_ZONES, []) or [])
+        disabled_sensors = set(cfg.get(CONF_DISABLED_SENSORS, []) or [])
+
         zones: list[ZoneReading] = []
         for entity_id in cfg.get(CONF_BEDROOM_ZONES, []) or []:
-            zones.append(self._read_zone(entity_id, role="bedroom", default_unit=ha_temp_unit))
+            if entity_id not in disabled_zones:
+                zones.append(self._read_zone(entity_id, role="bedroom", default_unit=ha_temp_unit))
         for entity_id in cfg.get(CONF_LIVING_ZONES, []) or []:
-            zones.append(self._read_zone(entity_id, role="living", default_unit=ha_temp_unit))
+            if entity_id not in disabled_zones:
+                zones.append(self._read_zone(entity_id, role="living", default_unit=ha_temp_unit))
 
         # Outdoor temperature: prefer dedicated sensor, fall back to weather entity current temp
         outdoor_temp_c = self._read_temp_c(cfg.get(CONF_OUTDOOR_TEMP_SENSOR), ha_temp_unit)
@@ -769,13 +776,19 @@ class SmartClimateCoordinator(DataUpdateCoordinator[ClimateDecision]):
             duct_temp_c=duct_temp_c,
             forecast_max_temp_c=forecast_max_c,
             bedroom_temps_c=self._read_temp_list_c(
-                cfg.get(CONF_BEDROOM_TEMP_SENSORS, []), ha_temp_unit
+                [s for s in (cfg.get(CONF_BEDROOM_TEMP_SENSORS) or []) if s not in disabled_sensors],
+                ha_temp_unit,
             ),
             living_temps_c=self._read_temp_list_c(
-                cfg.get(CONF_LIVING_TEMP_SENSORS, []), ha_temp_unit
+                [s for s in (cfg.get(CONF_LIVING_TEMP_SENSORS) or []) if s not in disabled_sensors],
+                ha_temp_unit,
             ),
-            co2_readings_ppm=self._read_sensor_list(cfg.get(CONF_CO2_SENSORS, [])),
-            humidity_readings_pct=self._read_sensor_list(cfg.get(CONF_HUMIDITY_SENSORS, [])),
+            co2_readings_ppm=self._read_sensor_list(
+                [s for s in (cfg.get(CONF_CO2_SENSORS) or []) if s not in disabled_sensors]
+            ),
+            humidity_readings_pct=self._read_sensor_list(
+                [s for s in (cfg.get(CONF_HUMIDITY_SENSORS) or []) if s not in disabled_sensors]
+            ),
         )
 
     def _read_zone(self, entity_id: str, role: str, default_unit: str | None) -> ZoneReading:
@@ -1016,6 +1029,22 @@ class SmartClimateCoordinator(DataUpdateCoordinator[ClimateDecision]):
                         )
                     )
 
+        # 2b. Seasonally disabled zones are always kept OFF (idempotent)
+        disabled_zones = set(cfg.get(CONF_DISABLED_ZONES, []) or [])
+        configured_zones = set(cfg.get(CONF_BEDROOM_ZONES, []) or []) | set(
+            cfg.get(CONF_LIVING_ZONES, []) or []
+        )
+        for disabled_id in sorted(disabled_zones & configured_zones):
+            dstate = self.hass.states.get(disabled_id)
+            if dstate is not None and dstate.state not in ("off", STATE_UNKNOWN, STATE_UNAVAILABLE):
+                planned_calls.append(
+                    (
+                        "climate",
+                        "set_hvac_mode",
+                        {"entity_id": disabled_id, "hvac_mode": "off"},
+                    )
+                )
+
         # 3. Main HVAC controller (Ducted master or Single-Zone thermostat/split)
         if main_entity and topology != HvacTopology.MULTI_SPLIT:
             mstate = self.hass.states.get(main_entity)
@@ -1058,9 +1087,12 @@ class SmartClimateCoordinator(DataUpdateCoordinator[ClimateDecision]):
                         )
                     )
 
-                # Single-zone (or ducted with no child zones) sets temperature directly on main entity
+                # Single-zone (or ducted with no configured child zones) sets temperature directly on main entity
+                has_configured_zones = bool(
+                    (cfg.get(CONF_BEDROOM_ZONES) or []) or (cfg.get(CONF_LIVING_ZONES) or [])
+                )
                 if (
-                    (topology == HvacTopology.SINGLE_ZONE or not decision.zone_commands)
+                    (topology == HvacTopology.SINGLE_ZONE or not has_configured_zones)
                     and decision.effective_target_temp_c is not None
                     and target_main_mode in ("cool", "heat", "heat_cool", "auto")
                 ):

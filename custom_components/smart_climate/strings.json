@@ -217,6 +217,14 @@
               "day_zone_start": "Daytime Living Zones Start (e.g. 07:00)",
               "day_zone_end": "Daytime Living Zones End / Bedrooms Take Over (e.g. 22:00)"
             }
+          },
+          "seasonal_exclusions": {
+            "name": "Seasonally Disabled Rooms & Sensors (Optional)",
+            "description": "Temporarily exclude specific zones or room temp/humidity/CO2 sensors without removing them from your setup. Excluded zones are ignored for monitoring and kept OFF at all times.",
+            "data": {
+              "disabled_zones": "Disabled HVAC Zones (ignored for monitoring & kept OFF)",
+              "disabled_sensors": "Disabled Temp / Humidity / CO2 Sensors (ignored for monitoring)"
+            }
           }
         }
       },

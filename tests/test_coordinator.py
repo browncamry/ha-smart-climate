@@ -345,6 +345,63 @@ class TestSmartClimateCoordinator(unittest.TestCase):
         _run_coro(coordinator._async_update_data())
         self.assertEqual(len(hass.services.calls), 0)
 
+    def test_seasonally_disabled_zones_and_sensors_are_ignored(self) -> None:
+        dt_util.now = lambda: datetime(2026, 1, 15, 10, 30)
+        hass = FakeHass()
+        hass.states.set("climate.main", "off", {"fan_mode": "low"})
+        # Guest room is scorching hot (29°C) with 1200 ppm CO2 and 80% humidity — but seasonally disabled!
+        hass.states.set(
+            "climate.master", "off", {"current_temperature": 22.5, "temperature": 24.0}
+        )
+        hass.states.set(
+            "climate.guest", "off", {"current_temperature": 29.0, "temperature": 24.0}
+        )
+        hass.states.set("sensor.guest_temp", "29.5")
+        hass.states.set("sensor.master_co2", "500")
+        hass.states.set("sensor.guest_co2", "1250")
+        hass.states.set("sensor.master_hum", "48")
+        hass.states.set("sensor.guest_hum", "82")
+        hass.states.set("sensor.pv", "6.5")
+        hass.states.set("sensor.forecast", "30.0")
+
+        entry = FakeConfigEntry(
+            data={
+                CONF_HVAC_TOPOLOGY: HvacTopology.DUCTED_ZONES.value,
+                CONF_MAIN_CLIMATE: "climate.main",
+                CONF_BEDROOM_ZONES: ["climate.master", "climate.guest"],
+                CONF_PV_POWER_SENSOR: "sensor.pv",
+                CONF_FORECAST_MAX_SENSOR: "sensor.forecast",
+                "bedroom_temp_sensors": ["sensor.guest_temp"],
+                "co2_sensors": ["sensor.master_co2", "sensor.guest_co2"],
+                "humidity_sensors": ["sensor.master_hum", "sensor.guest_hum"],
+                CONF_DRY_RUN: False,
+            },
+            options={
+                "disabled_zones": ["climate.guest"],
+                "disabled_sensors": ["sensor.guest_temp", "sensor.guest_co2", "sensor.guest_hum"],
+            },
+        )
+        coordinator = SmartClimateCoordinator(hass, entry)
+        decision = _run_coro(coordinator._async_update_data())
+
+        # Master is 22.5°C, 500 ppm CO2, 48% hum -> stays IDLE and sends 0 commands when guest is already off
+        self.assertEqual(decision.strategy, StrategyMode.IDLE)
+        self.assertEqual(decision.recommended_hvac_mode, "off")
+        self.assertAlmostEqual(decision.diagnostics["max_indoor_temp_c"], 22.5)
+        self.assertAlmostEqual(decision.diagnostics["max_co2_ppm"], 500.0)
+        self.assertAlmostEqual(decision.diagnostics["max_humidity_pct"], 48.0)
+        self.assertEqual(len(hass.services.calls), 0)
+
+        # If disabled guest zone is turned on -> coordinator actively forces it OFF!
+        hass.states.set(
+            "climate.guest", "heat_cool", {"current_temperature": 29.0, "temperature": 24.0}
+        )
+        _run_coro(coordinator._async_update_data())
+        self.assertEqual(
+            hass.services.calls,
+            [("climate", "set_hvac_mode", {"entity_id": "climate.guest", "hvac_mode": "off"})],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

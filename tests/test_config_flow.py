@@ -301,6 +301,8 @@ class TestConfigAndOptionsFlow(unittest.TestCase):
                 CONF_DAMPER_MAX_ENTITIES: ["number.damper_max"],
                 CONF_CONSUMED_POWER_SENSOR: "sensor.consumed",
                 CONF_LIVING_ZONES: ["climate.living"],
+                CONF_BEDROOM_ZONES: ["climate.master"],
+                CONF_CO2_SENSORS: ["sensor.co2"],
                 CONF_WEATHER_ENTITY: "weather.home",
             },
             options={
@@ -436,6 +438,8 @@ class TestConfigAndOptionsFlow(unittest.TestCase):
                 CONF_DAMPER_MAX_ENTITIES: ["number.dmax"],
                 CONF_GRID_IMPORT_SENSOR: "sensor.grid",
                 CONF_LIVING_ZONES: ["climate.living"],
+                CONF_BEDROOM_ZONES: ["climate.master"],
+                CONF_CO2_SENSORS: ["sensor.co2"],
                 CONF_WEATHER_ENTITY: "weather.home",
             }
         )
