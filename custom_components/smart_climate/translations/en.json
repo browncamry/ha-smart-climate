@@ -127,6 +127,7 @@
           "free_period_start": "Free Energy Window Start",
           "free_period_end": "Free Energy Window End",
           "enable_cheap_overnight": "Overnight Sleep Comfort Priority (prioritize sleep comfort without regard for energy usage)",
+          "peak_max_temp": "Peak Max Indoor Temp Safety Ceiling (°C, 0 = off — overrides peak protection if hotter)",
           "peak_allow_grid_cooling": "Allow Peak-Hour Cooling on Grid Power (no battery)"
         },
         "sections": {

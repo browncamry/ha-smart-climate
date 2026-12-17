@@ -87,6 +87,7 @@ from .const import (
     CONF_OVERNIGHT_USE_STEPPED_CURVE,
     CONF_PEAK_ALLOW_GRID_COOLING,
     CONF_PEAK_END,
+    CONF_PEAK_MAX_TEMP,
     CONF_PEAK_SOC_ABUNDANT,
     CONF_PEAK_SOC_MIN,
     CONF_PEAK_START,
@@ -160,6 +161,7 @@ from .const import (
     DEFAULT_OVERNIGHT_USE_STEPPED_CURVE,
     DEFAULT_PEAK_ALLOW_GRID_COOLING,
     DEFAULT_PEAK_END,
+    DEFAULT_PEAK_MAX_TEMP,
     DEFAULT_PEAK_SOC_ABUNDANT,
     DEFAULT_PEAK_SOC_MIN,
     DEFAULT_PEAK_START,
@@ -556,6 +558,7 @@ class SmartClimateCoordinator(DataUpdateCoordinator[ClimateDecision]):
             peak_soc_abundant_pct=float(
                 cfg.get(CONF_PEAK_SOC_ABUNDANT, DEFAULT_PEAK_SOC_ABUNDANT)
             ),
+            peak_max_temp_c=float(cfg.get(CONF_PEAK_MAX_TEMP, DEFAULT_PEAK_MAX_TEMP)),
             battery_capacity_kwh=battery_cap_kwh,
             battery_reserve_soc_pct=float(
                 cfg.get(CONF_BATTERY_RESERVE_SOC, DEFAULT_BATTERY_RESERVE_SOC)

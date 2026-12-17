@@ -57,6 +57,7 @@ from .const import (
     DEFAULT_OVERNIGHT_USE_STEPPED_CURVE,
     DEFAULT_PEAK_ALLOW_GRID_COOLING,
     DEFAULT_PEAK_END,
+    DEFAULT_PEAK_MAX_TEMP,
     DEFAULT_PEAK_SOC_ABUNDANT,
     DEFAULT_PEAK_SOC_MIN,
     DEFAULT_PEAK_START,
@@ -217,6 +218,7 @@ class ClimateConfig:
     pv_surplus_exit_kw: float = DEFAULT_PV_SURPLUS_EXIT_KW
     peak_soc_min_pct: float = DEFAULT_PEAK_SOC_MIN
     peak_soc_abundant_pct: float = DEFAULT_PEAK_SOC_ABUNDANT
+    peak_max_temp_c: float = DEFAULT_PEAK_MAX_TEMP  # 0 = off; >0 overrides peak protect above ceiling
     battery_capacity_kwh: float | None = None  # Optional; enables kWh & projected-SOC budgeting
     battery_reserve_soc_pct: float = DEFAULT_BATTERY_RESERVE_SOC
     hvac_power_kw: float = DEFAULT_HVAC_POWER_KW_DUCTED
@@ -266,6 +268,7 @@ class EngineState:
     high_usage_since: datetime | None = None
     early_free_active: bool = False
     solar_surplus_active: bool = False
+    peak_partial_solar_active: bool = False
     ventilation_active: bool = False
     comfort_fan_active: bool = False
     dry_active: bool = False

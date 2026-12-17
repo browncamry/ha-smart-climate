@@ -320,6 +320,8 @@ class SmartClimateEngine:
             )
             if peak_decision is not None:
                 return self._finalize(peak_decision, snapshot)
+        else:
+            st.peak_partial_solar_active = False
 
         # 8. Priority 5: Overnight Stepped/Flat Heating & 5 AM Living Warm-Up
         if overnight_active and cfg.enable_overnight_heating:
@@ -1004,6 +1006,43 @@ class SmartClimateEngine:
 
         return None
 
+    def _compute_peak_partial_solar_target(
+        self,
+        snapshot: ClimateSnapshot,
+        solar_surplus: bool,
+        active_max_temp: float | None,
+    ) -> float | None:
+        """Scale peak target temp smoothly with partial afternoon PV and indoor heat."""
+        cfg = self.config
+        st = self.state
+        pv = snapshot.pv_power_kw
+        if not cfg.has_solar or solar_surplus or pv is None:
+            st.peak_partial_solar_active = False
+            return None
+
+        partial_enter = min(cfg.pv_surplus_kw * 0.4, max(1.5, cfg.hvac_power_kw * 0.6))
+        partial_exit = max(0.5, partial_enter - 0.3)
+        grid_ok = snapshot.grid_import_kw is None or snapshot.grid_import_kw <= 1.5
+        threshold = partial_exit if st.peak_partial_solar_active else partial_enter
+
+        if pv < threshold or not grid_ok:
+            st.peak_partial_solar_active = False
+            return None
+
+        st.peak_partial_solar_active = True
+        span = max(0.5, cfg.pv_surplus_kw - partial_enter)
+        pv_ratio = max(0.0, min(1.0, (pv - partial_enter) / span))
+        extreme = snapshot.forecast_max_temp_c is not None and snapshot.forecast_max_temp_c > 35.0
+        low_offset = 3.5 if extreme else 3.0
+        high_offset = 1.0 if extreme else 0.5
+        offset = low_offset - pv_ratio * (low_offset - high_offset)
+
+        # Tighten by 0.5°C if the occupied zone is already getting hot while sun is still available
+        if active_max_temp is not None and active_max_temp >= cfg.base_ideal_temp_c + 3.0:
+            offset = max(high_offset, offset - 0.5)
+
+        return self._round_half_c(cfg.base_ideal_temp_c + offset)
+
     def _evaluate_peak_cooling(
         self,
         snapshot: ClimateSnapshot,
@@ -1019,8 +1058,32 @@ class SmartClimateEngine:
         cfg = self.config
         st = self.state
         soc = snapshot.battery_soc_pct
+        was_peak_cooling = st.last_strategy == StrategyMode.PEAK_BATTERY_COOL
+
+        if cfg.hvac_topology == HvacTopology.SINGLE_ZONE or not snapshot.zones:
+            active_max_temp = max_indoor
+        else:
+            eligible_temps = [
+                z.current_temp_c
+                for z in snapshot.zones
+                if self._is_zone_eligible(
+                    z, snapshot.zones, day_zone_active, z.role == "bedroom" or cfg.cool_living_in_peak
+                )
+                and z.current_temp_c is not None
+            ]
+            active_max_temp = max(eligible_temps) if eligible_temps else None
+
+        partial_target = self._compute_peak_partial_solar_target(
+            snapshot=snapshot,
+            solar_surplus=solar_surplus,
+            active_max_temp=active_max_temp,
+        )
 
         # Determine whether peak cooling is permitted under battery / solar / grid policy
+        effective_target: float | None = None
+        source_desc = ""
+        blocked_reason: str | None = None
+
         if cfg.has_battery:
             tier_status, source_desc = self._peak_battery_status(
                 soc=soc,
@@ -1028,25 +1091,53 @@ class SmartClimateEngine:
                 projected_soc=projected_soc,
             )
             if tier_status == "low":
-                return None, source_desc
-            if tier_status == "abundant" and ideal_temp > cfg.base_ideal_temp_c:
-                effective_target = max(cfg.base_ideal_temp_c, ideal_temp - 1.0)
+                blocked_reason = source_desc
             else:
-                effective_target = ideal_temp
+                if tier_status == "abundant" and ideal_temp > cfg.base_ideal_temp_c:
+                    effective_target = max(cfg.base_ideal_temp_c, ideal_temp - 1.0)
+                else:
+                    effective_target = ideal_temp
+                if partial_target is not None and partial_target < effective_target:
+                    effective_target = partial_target
+                    source_desc = (
+                        f"Peak partial-solar + battery cooling "
+                        f"({snapshot.pv_power_kw:.1f} kW PV -> dynamic {partial_target:.1f}°C)"
+                    )
         else:
-            if not solar_surplus and not cfg.peak_allow_grid_cooling:
-                return (
-                    None,
-                    "Peak tariff protection (no battery): deferring grid cooling until off-peak",
+            if solar_surplus:
+                effective_target = ideal_temp
+                source_desc = f"Peak solar-backed cooling ({snapshot.pv_power_kw:.1f} kW PV)"
+            elif partial_target is not None:
+                effective_target = partial_target
+                source_desc = (
+                    f"Peak partial-solar cooling "
+                    f"({snapshot.pv_power_kw:.1f} kW PV -> dynamic {partial_target:.1f}°C)"
                 )
-            effective_target = ideal_temp
-            source_desc = (
-                f"Peak solar-backed cooling ({snapshot.pv_power_kw:.1f} kW PV)"
-                if solar_surplus
-                else "Peak grid-permitted cooling"
-            )
+            elif cfg.peak_allow_grid_cooling:
+                effective_target = ideal_temp
+                source_desc = "Peak grid-permitted cooling"
+            else:
+                blocked_reason = (
+                    "Peak tariff protection (no battery): deferring grid cooling until off-peak"
+                )
 
-        was_peak_cooling = st.last_strategy == StrategyMode.PEAK_BATTERY_COOL
+        # Optional Peak Max Indoor Temp Ceiling (overrides peak protection if rooms get too hot)
+        if cfg.peak_max_temp_c > 0.0:
+            ceil_target = cfg.peak_max_temp_c
+            if blocked_reason is not None:
+                ceil_thresh = ceil_target - cfg.temp_hysteresis_c if was_peak_cooling else ceil_target
+                if active_max_temp is not None and active_max_temp > ceil_thresh:
+                    effective_target = ceil_target
+                    source_desc = (
+                        f"Peak max-temp ceiling ({active_max_temp:.1f}°C > {ceil_target:.1f}°C max)"
+                    )
+                    blocked_reason = None
+            elif effective_target is not None and effective_target > ceil_target:
+                effective_target = ceil_target
+
+        if blocked_reason is not None or effective_target is None:
+            return None, blocked_reason
+
         threshold = effective_target - cfg.temp_hysteresis_c if was_peak_cooling else effective_target
 
         if cfg.hvac_topology == HvacTopology.SINGLE_ZONE or not snapshot.zones:

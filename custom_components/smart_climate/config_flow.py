@@ -72,6 +72,7 @@ from .const import (
     CONF_OVERNIGHT_USE_STEPPED_CURVE,
     CONF_PEAK_ALLOW_GRID_COOLING,
     CONF_PEAK_END,
+    CONF_PEAK_MAX_TEMP,
     CONF_PEAK_SOC_ABUNDANT,
     CONF_PEAK_SOC_MIN,
     CONF_PEAK_START,
@@ -128,6 +129,7 @@ from .const import (
     DEFAULT_OVERNIGHT_USE_STEPPED_CURVE,
     DEFAULT_PEAK_ALLOW_GRID_COOLING,
     DEFAULT_PEAK_END,
+    DEFAULT_PEAK_MAX_TEMP,
     DEFAULT_PEAK_SOC_ABUNDANT,
     DEFAULT_PEAK_SOC_MIN,
     DEFAULT_PEAK_START,
@@ -763,6 +765,12 @@ class SmartClimateOptionsFlow(OptionsFlow):
             vol.Schema(cheap_fields),
             {"collapsed": True},
         )
+        fields[
+            vol.Required(
+                CONF_PEAK_MAX_TEMP,
+                default=float(current.get(CONF_PEAK_MAX_TEMP, DEFAULT_PEAK_MAX_TEMP)),
+            )
+        ] = _number_selector(0.0, 35.0, 0.5)
         if not current.get(CONF_BATTERY_SOC_SENSOR):
             fields[
                 vol.Required(

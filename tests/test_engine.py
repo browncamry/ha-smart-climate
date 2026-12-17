@@ -1440,6 +1440,83 @@ class TestSmartClimateEngine(unittest.TestCase):
         self.assertEqual(night_map["climate.m_js_rooms"].hvac_mode, "heat_cool")
         self.assertEqual(night_map["climate.living"].hvac_mode, "off")
 
+    def test_peak_dynamic_partial_solar_target_and_max_temp_ceiling(self) -> None:
+        cfg = ClimateConfig(
+            has_solar=True,
+            has_battery=False,
+            enable_free_period=False,
+            base_ideal_temp_c=23.5,
+            pv_surplus_kw=5.0,
+            peak_start=datetime(2026, 1, 15, 15, 0).time(),
+            peak_end=datetime(2026, 1, 15, 21, 0).time(),
+            peak_allow_grid_cooling=False,
+            peak_max_temp_c=26.5,
+            living_day_bedrooms_night=True,
+            day_zone_start=datetime(2026, 1, 15, 7, 0).time(),
+            day_zone_end=datetime(2026, 1, 15, 21, 30).time(),
+        )
+
+        # 1. Strong partial afternoon solar (3.5 kW PV) at 16:30 -> dynamically cools Lounge ~25.0°C
+        dec_mid_pv = SmartClimateEngine(cfg).evaluate(
+            ClimateSnapshot(
+                now=datetime(2026, 1, 15, 16, 30),
+                zones=_zones(master=26.0, kids=26.0, living=26.0),
+                forecast_max_temp_c=31.0,
+                pv_power_kw=3.5,
+                grid_import_kw=0.2,
+            )
+        )
+        self.assertEqual(dec_mid_pv.strategy, StrategyMode.PEAK_BATTERY_COOL)
+        self.assertEqual(dec_mid_pv.recommended_hvac_mode, "cool")
+        self.assertGreater(dec_mid_pv.effective_target_temp_c, 23.5)
+        self.assertLessEqual(dec_mid_pv.effective_target_temp_c, 25.5)
+        mid_map = {c.entity_id: c for c in dec_mid_pv.zone_commands}
+        self.assertEqual(mid_map["climate.living"].hvac_mode, "heat_cool")
+        self.assertEqual(mid_map["climate.master_leisur"].hvac_mode, "off")
+
+        # 2. Tapering solar (2.0 kW PV) yields a higher (more conservative) target than 3.5 kW PV
+        dec_low_pv = SmartClimateEngine(cfg).evaluate(
+            ClimateSnapshot(
+                now=datetime(2026, 1, 15, 17, 30),
+                zones=_zones(master=26.0, kids=26.0, living=26.2),
+                forecast_max_temp_c=31.0,
+                pv_power_kw=2.0,
+                grid_import_kw=0.3,
+            )
+        )
+        self.assertEqual(dec_low_pv.strategy, StrategyMode.PEAK_BATTERY_COOL)
+        self.assertGreater(dec_low_pv.effective_target_temp_c, dec_mid_pv.effective_target_temp_c)
+
+        # 3. After sunset (19:45, 0 PV): Lounge 26.0°C (<= 26.5°C ceiling) -> stays OFF (saves peak bill)
+        dec_under_ceil = SmartClimateEngine(cfg).evaluate(
+            ClimateSnapshot(
+                now=datetime(2026, 1, 15, 19, 45),
+                zones=_zones(master=25.5, kids=25.5, living=26.0),
+                forecast_max_temp_c=31.0,
+                pv_power_kw=0.0,
+                outdoor_temp_c=29.0,
+            )
+        )
+        self.assertEqual(dec_under_ceil.recommended_hvac_mode, "off")
+
+        # 4. After sunset (19:45, 0 PV): Lounge climbs to 27.6°C (> 26.5°C ceiling) -> cools Lounge to 26.5°C!
+        dec_over_ceil = SmartClimateEngine(cfg).evaluate(
+            ClimateSnapshot(
+                now=datetime(2026, 1, 15, 19, 45),
+                zones=_zones(master=27.0, kids=27.0, living=27.6),
+                forecast_max_temp_c=31.0,
+                pv_power_kw=0.0,
+                outdoor_temp_c=29.0,
+            )
+        )
+        self.assertEqual(dec_over_ceil.strategy, StrategyMode.PEAK_BATTERY_COOL)
+        self.assertEqual(dec_over_ceil.recommended_hvac_mode, "cool")
+        self.assertEqual(dec_over_ceil.effective_target_temp_c, 26.5)
+        self.assertIn("max-temp ceiling", dec_over_ceil.reason)
+        ceil_map = {c.entity_id: c for c in dec_over_ceil.zone_commands}
+        self.assertEqual(ceil_map["climate.living"].hvac_mode, "heat_cool")
+        self.assertEqual(ceil_map["climate.master_leisur"].hvac_mode, "off")
+
 
 if __name__ == "__main__":
     unittest.main()
